@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.5.0
+// @version      1.6.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -26,17 +26,18 @@
     relance: { label: 'Relance 1', short: 'Relance', color: '#f2c200', row: '#fff1a8', ink: '#222',
       icon: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0' }, // cloche
     ok: { label: 'État satisfaisant', short: 'Satisfaisant', color: '#2e9e44', row: '#c9eecf', ink: '#fff', gap: true,
-      icon: 'M7 11v10H3V11z M7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5.5a2 2 0 0 1 2 2.3l-1.3 8a2 2 0 0 1-2 1.7H7' }, // pouce levé
+      icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 14s1.5 2.5 4 2.5s4-2.5 4-2.5 M9 9h.01 M15 9h.01' }, // sourire
     meh: { label: 'État pas fou', short: 'Pas fou', color: '#c8ad7f', row: '#efe3c8', ink: '#222',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 15h8 M9 9h.01 M15 9h.01' }, // visage neutre
     bad: { label: 'État non conforme', short: 'Non conf.', color: '#d93025', row: '#f5aea8', ink: '#fff',
-      icon: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01' }, // alerte
+      icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 16.5s1.5-2.5 4-2.5s4 2.5 4 2.5 M9 9h.01 M15 9h.01' }, // sourire inversé
     firm: { label: 'Non négociable', short: 'Non négo.', color: '#c8ad7f', row: '#efe3c8', ink: '#222', gap: true,
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
       icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
   };
   const FLAG = 'flag:';
+  const FALLBACK_LANG = 7; // Japonais, si la page ne propose pas la langue par défaut
 
   const settings = () => Object.assign({}, DEFAULTS, GM_getValue('settings', {}));
   const saveSettings = (patch) => GM_setValue('settings', Object.assign(settings(), patch));
@@ -64,7 +65,45 @@
     } catch (e) { return false; }
   }
 
-  const samePage = isSamePageNavigation();
+  // La page chargée par notre redirection reste une "arrivée" (son référent est pourtant la même page)
+  function readOurRedirect() {
+    const r = JSON.parse(store.get('cmf-redirect') || 'null');
+    if (!r || r.done || r.url !== location.href || Date.now() - r.t > 15000) return null;
+    store.set('cmf-redirect', JSON.stringify(Object.assign({}, r, { done: true })));
+    return r;
+  }
+
+  const ourRedirect = readOurRedirect();
+  const samePage = !ourRedirect && isSamePageNavigation();
+
+  // Langue par défaut absente du filtre de la page : japonais, sinon aucun filtre de langue
+  function fallbackLanguage() {
+    const p = pageType();
+    const s = settings();
+    if (!p || !s.auto || samePage || !Number(s.lang)) return false;
+    const url = new URL(location.href);
+    if (url.searchParams.get(p.lang) !== String(s.lang)) return false;
+    const choices = p.type === 'product'
+      ? [...document.querySelectorAll('#FilterForm input[name^="language["]')].map((i) => Number(i.value))
+      : [...document.querySelectorAll('select[name="idLanguages[]"] option')].map((o) => Number(o.value));
+    const offered = choices.filter(Boolean); // 0 = "Toutes"
+    if (!offered.length || offered.includes(Number(s.lang))) return false;
+    if (offered.includes(FALLBACK_LANG)) {
+      url.searchParams.set(p.lang, FALLBACK_LANG);
+      return redirect(url);
+    }
+    url.searchParams.delete(p.lang);
+    return redirect(url, { noLang: true });
+  }
+
+  function redirect(url, extra) {
+    // Garde-fou anti-boucle si le site retire un paramètre
+    const last = JSON.parse(store.get('cmf-redirect') || 'null');
+    if (last && last.url === url.href && Date.now() - last.t < 15000) return false;
+    store.set('cmf-redirect', JSON.stringify(Object.assign({ url: url.href, t: Date.now() }, extra)));
+    location.replace(url.href);
+    return true;
+  }
 
   function applyDefaultsOnArrival() {
     const p = pageType();
@@ -72,15 +111,10 @@
     if (!p || !s.auto || samePage) return false;
     const url = new URL(location.href);
     let changed = false;
-    if (Number(s.lang) && !url.searchParams.has(p.lang)) { url.searchParams.set(p.lang, s.lang); changed = true; }
+    const noLang = ourRedirect && ourRedirect.noLang; // ne pas remettre une langue que la page ne propose pas
+    if (!noLang && Number(s.lang) && !url.searchParams.has(p.lang)) { url.searchParams.set(p.lang, s.lang); changed = true; }
     if (Number(s.cond) && Number(s.cond) < 7 && !url.searchParams.has(p.cond)) { url.searchParams.set(p.cond, s.cond); changed = true; }
-    if (!changed) return false;
-    // Garde-fou anti-boucle si le site retire un paramètre
-    const last = JSON.parse(store.get('cmf-redirect') || 'null');
-    if (last && last.url === url.href && Date.now() - last.t < 15000) return false;
-    store.set('cmf-redirect', JSON.stringify({ url: url.href, t: Date.now() }));
-    location.replace(url.href);
-    return true;
+    return changed && redirect(url);
   }
 
   if (applyDefaultsOnArrival()) return;
@@ -651,6 +685,7 @@
   }
 
   function init() {
+    if (fallbackLanguage()) return;
     document.head.append(el('style', { textContent: CSS }));
     window.addEventListener('resize', layout);
     document.addEventListener('submit', (e) => {
