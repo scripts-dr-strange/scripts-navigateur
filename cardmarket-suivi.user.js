@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.9.0
+// @version      1.10.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -25,6 +25,8 @@
       icon: 'M22 2 11 13 M22 2 15 22 11 13 2 9 22 2' }, // avion en papier
     relance: { label: 'Relance 1', short: 'Relance', color: '#f2c200', row: '#fff1a8', ink: '#222',
       icon: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0' }, // cloche
+    offer: { label: 'Offre envoyée', short: 'Offre', color: '#7b3fc4', row: '#e4d4f7', ink: '#fff',
+      icon: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M7.5 7.5h.01' }, // étiquette
     ok: { label: 'État satisfaisant', short: 'Satisfaisant', color: '#2e9e44', row: '#c9eecf', ink: '#fff', gap: true,
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 14s1.5 2.5 4 2.5s4-2.5 4-2.5 M9 9h.01 M15 9h.01' }, // sourire
     meh: { label: 'État pas fou', short: 'Pas fou', color: '#c8ad7f', row: '#efe3c8', ink: '#222',
@@ -160,7 +162,7 @@
   // ---------- Stockage des flags ----------
   const getFlag = (id) => GM_getValue(FLAG + id, null);
   const allFlags = () => GM_listValues().filter((k) => k.startsWith(FLAG)).map((k) => GM_getValue(k)).filter(Boolean);
-  const isRequest = (st) => st === 'sent' || st === 'relance';
+  const isRequest = (st) => st === 'sent' || st === 'relance' || st === 'offer';
 
   function setStatus(data, status) {
     const old = getFlag(data.id);
@@ -201,7 +203,7 @@
     .article-row[data-cmf] div:not(.cmf-side):not(.cmf-note){background-color:transparent!important}
     .article-row{position:relative}
     .article-row[data-cmf] .cmf-side,.article-row[data-cmf] .cmf-side div,.article-row .cmf-side,.article-row .cmf-side div{background-color:transparent!important;border:0!important;box-shadow:none!important}
-    .article-row>.cmf-side{position:absolute;top:0;bottom:0;left:calc(100% + 16px);display:flex;align-items:center;gap:4px;width:var(--cmf-w,230px)!important;max-width:none!important;padding:0;white-space:nowrap}
+    .article-row>.cmf-side{position:absolute;top:0;bottom:0;left:calc(100% + 16px);display:flex;align-items:center;gap:4px;width:var(--cmf-w,260px)!important;max-width:none!important;padding:0;white-space:nowrap}
     .cmf-btn{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid #888;border-radius:5px;background:#fff;color:#555;cursor:pointer}
     .cmf-btn:hover{border-color:#222;color:#000}
     .cmf-btn.cmf-gap{margin-left:10px}
@@ -308,7 +310,7 @@
   function layout() {
     const table = document.querySelector('.article-table');
     if (!table) return;
-    const MIN = 336; // 7 boutons en 3 groupes + note sur deux lignes
+    const MIN = 366; // 8 boutons en 3 groupes + note sur deux lignes
     const width = document.documentElement.clientWidth;
     table.style.marginRight = '';
     let space = width - table.getBoundingClientRect().right;
@@ -316,7 +318,7 @@
       table.style.marginRight = `${Math.ceil(MIN - space)}px`;
       space = width - table.getBoundingClientRect().right;
     }
-    document.documentElement.style.setProperty('--cmf-w', `${Math.max(310, Math.floor(space) - 22)}px`);
+    document.documentElement.style.setProperty('--cmf-w', `${Math.max(340, Math.floor(space) - 22)}px`);
   }
 
   const day = (t) => new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -361,7 +363,7 @@
 
     if (flag) {
       const changed = changes.length > 0;
-      // Seules demande et relance passent en orange ; les autres statuts gardent leur couleur (note orange)
+      // Seules demande, relance et offre passent en orange ; les autres statuts gardent leur couleur (note orange)
       row.dataset.cmf = changed && isRequest(flag.status) ? 'changed' : flag.status;
       note.title = `${STATUS[flag.status].label}\nSuivi depuis le ${fmtDate(flag.createdAt)}\nMis à jour le ${fmtDate(flag.updatedAt)}`;
       if (changed) {
