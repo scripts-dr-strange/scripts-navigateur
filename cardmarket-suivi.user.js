@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.8.0
+// @version      1.9.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -99,7 +99,7 @@
   function redirect(url, extra) {
     // Garde-fou anti-boucle si le site retire un paramètre
     const last = JSON.parse(store.get('cmf-redirect') || 'null');
-    if (last && last.url === url.href && Date.now() - last.t < 15000) return false;
+    if (last && !last.done && last.url === url.href && Date.now() - last.t < 15000) return false;
     store.set('cmf-redirect', JSON.stringify(Object.assign({ url: url.href, t: Date.now() }, extra)));
     location.replace(url.href);
     return true;
@@ -232,6 +232,10 @@
     .cmf-zone-title{display:flex;align-items:center;gap:5px;margin-bottom:6px}
     .cmf-zone-title h3{margin:0 6px 0 0;font-size:15px}
     .cmf-zone .cmf-grid p{margin:0;font-size:12px;color:#888}
+    .cmf-card em.cmf-lost{background:#555}
+    .cmf-gone details{margin-top:6px;color:#8a1c14}
+    .cmf-gone summary{font-weight:600;cursor:pointer}
+    .cmf-gone div{padding:1px 0 1px 14px;color:#222}
     .cmf-over{outline:2px solid #0d5fb3;outline-offset:1px}
     .cmf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
     .cmf-card{position:relative;border:1px solid #ccd5e0;border-radius:6px;background:#fff}
@@ -410,10 +414,11 @@
   const maxOf = (...values) => Math.max(0, ...values.filter(Number.isFinite));
 
   const favKey = (card) => FAV + card.path;
+  const removeFavorite = (card) => { GM_deleteValue(favKey(card)); GM_deleteValue(SNAP + card.path); };
   function toggleFavorite() {
     const card = readCard();
     if (!card) return;
-    if (GM_getValue(favKey(card), null)) GM_deleteValue(favKey(card));
+    if (GM_getValue(favKey(card), null)) removeFavorite(card);
     else GM_setValue(favKey(card), Object.assign({}, card, { addedAt: Date.now(), seenMaxId: maxOf(...offerIds(document)), newCount: 0 }));
     renderAll();
   }
@@ -421,6 +426,85 @@
   function favButton() {
     const b = button('', toggleFavorite, 'cmf-fav');
     return b;
+  }
+
+  // ---------- Annonces disparues ----------
+  // Instantané des offres d'une favorite, comparable uniquement avec les mêmes filtres
+  const SNAP = 'snap:';
+  const filterSig = (url) => [...url.searchParams].filter(([k]) => k !== 'site').map(([k, v]) => `${k}=${v}`).sort().join('&');
+  const offerMap = (root) => Object.fromEntries([...root.querySelectorAll('.article-row')].map(readRow).filter(Boolean)
+    .map((d) => [d.id, { seller: d.seller, cond: d.cond, price: d.price, priceText: d.priceText, comment: d.comment }]));
+  const isCapped = (root) => {
+    const b = root.querySelector('#loadMoreButton');
+    return !!b && !b.classList.contains('d-none') && b.style.display !== 'none';
+  };
+
+  // Listing tronqué : au-delà du dernier prix affiché, on ne peut pas conclure à une disparition
+  function goneSince(snap, offers, capped) {
+    const horizon = Math.max(...Object.values(offers).map((o) => o.price || 0));
+    return Object.entries(snap.offers).filter(([id, o]) => !offers[id] && (!capped || o.price < horizon))
+      .map(([id, o]) => Object.assign({ id }, o));
+  }
+
+  // Arrivée avec les filtres par défaut (repli de langue compris)
+  function isDefaultArrival() {
+    const s = settings();
+    const q = new URL(location.href).searchParams;
+    const cond = Number(s.cond) && Number(s.cond) < 7 ? String(s.cond) : '';
+    return !samePage && (q.get('minCondition') || '') === cond &&
+      [Number(s.lang) ? String(s.lang) : '', String(FALLBACK_LANG), ''].includes(q.get('language') || '');
+  }
+
+  let visitDone = false;
+  function trackVisit(card) {
+    const key = SNAP + card.path;
+    const sig = filterSig(new URL(location.href));
+    const offers = offerMap(document);
+    const snap = GM_getValue(key, null);
+    const now = Date.now();
+    if (visitDone) {
+      // "Show more results" : les offres ajoutées complètent l'instantané
+      if (snap && snap.sig === sig && Object.keys(offers).some((id) => !snap.offers[id])) {
+        GM_setValue(key, Object.assign({}, snap, { offers: Object.assign({}, snap.offers, offers) }));
+      }
+      return;
+    }
+    visitDone = true;
+    if (snap && snap.sig === sig) {
+      let gone = goneSince(snap, offers, isCapped(document));
+      let since = snap.at;
+      // Rechargement dans les 10 minutes : on garde la liste affichée juste avant
+      if (now - snap.at < 10 * 60e3 && snap.gone && snap.gone.length) {
+        gone = snap.gone.filter((o) => !offers[o.id] && !gone.some((g) => g.id === o.id)).concat(gone);
+        since = snap.since;
+      }
+      GM_setValue(key, { sig, at: now, offers, gone, since });
+      patchFav(card.path, { goneCount: 0 });
+    } else if (!snap || isDefaultArrival()) { // nouveaux filtres par défaut : nouveau point de départ
+      GM_setValue(key, { sig, at: now, offers, gone: [], since: now });
+      patchFav(card.path, { goneCount: 0 });
+    }
+  }
+
+  function renderGone(card) {
+    const bar = document.querySelector('.cmf-bar');
+    if (!bar) return;
+    let box = bar.querySelector('.cmf-gone');
+    const snap = card && GM_getValue(FAV + card.path, null) ? GM_getValue(SNAP + card.path, null) : null;
+    const visible = offerMap(document);
+    const gone = snap && snap.sig === filterSig(new URL(location.href)) ? (snap.gone || []).filter((o) => !visible[o.id]) : [];
+    const sig = JSON.stringify([gone.map((o) => o.id), snap && snap.since, gone.map((o) => getFlag(o.id))]);
+    if (box && box.dataset.sig === sig) return;
+    if (!box) { box = el('div', { className: 'cmf-gone' }); bar.append(box); }
+    box.dataset.sig = sig;
+    box.replaceChildren();
+    if (!gone.length) return;
+    const details = el('details', { open: true }, el('summary', { textContent: `${gone.length} annonce(s) disparue(s) depuis ta dernière visite (${fmtDate(snap.since)}) : vendues, retirées ou sorties des filtres` }));
+    gone.forEach((o) => {
+      const flag = getFlag(o.id);
+      details.append(el('div', {}, [o.seller, o.cond, o.priceText, o.comment, flag && `⚑ ${STATUS[flag.status].label}`].filter(Boolean).join(' - ')));
+    });
+    box.append(details);
   }
 
   function renderProductExtras() {
@@ -437,11 +521,14 @@
       b.classList.toggle('cmf-on', !!fav);
       b.title = fav ? 'Retirer des favoris' : 'Ajouter la carte aux favoris';
     });
+    if (fav) trackVisit(card);
+    renderGone(card);
     // Visite de la carte : les offres sont considérées comme vues
     if (fav) {
-      const seen = maxOf(fav.seenMaxId, fav.checkedMaxId, ...offerIds(document));
-      if (seen !== fav.seenMaxId || fav.newCount || fav.img !== card.img) {
-        GM_setValue(favKey(card), Object.assign({}, fav, card, { seenMaxId: seen, newCount: 0, capped: false }));
+      const current = GM_getValue(favKey(card), fav);
+      const seen = maxOf(current.seenMaxId, current.checkedMaxId, ...offerIds(document));
+      if (seen !== current.seenMaxId || current.newCount || current.img !== card.img) {
+        GM_setValue(favKey(card), Object.assign({}, current, card, { seenMaxId: seen, newCount: 0, capped: false }));
       }
     }
     // Historique des cartes consultées : sert à préremplir les messages
@@ -522,9 +609,12 @@
       const n = `${f.newCount}${f.capped ? '+' : ''}`;
       label.append(el('em', { className: 'cmf-new', textContent: `● ${n} nouvelle${f.newCount > 1 ? 's' : ''} offre${f.newCount > 1 ? 's' : ''}` }));
     }
+    if (f.goneCount) {
+      label.append(el('em', { className: 'cmf-new cmf-lost', textContent: `● ${f.goneCount} annonce${f.goneCount > 1 ? 's' : ''} disparue${f.goneCount > 1 ? 's' : ''}` }));
+    }
     const link = el('a', { href: `/${langPrefix()}${f.path}`, draggable: false,
       title: [f.set, f.checkedAt ? `Vérifié le ${fmtDate(f.checkedAt)}${f.filters ? ` (${f.filters})` : ''}` : ''].filter(Boolean).join('\n') }, thumb, label);
-    const remove = button('✕', () => { GM_deleteValue(favKey(f)); renderAll(); }, 'cmf-remove');
+    const remove = button('✕', () => { removeFavorite(f); renderAll(); }, 'cmf-remove');
     remove.title = 'Retirer des favoris';
     const card = el('div', { className: 'cmf-card', draggable: true }, link, remove);
     card.addEventListener('dragstart', (e) => { dragged = f.path; e.dataTransfer.setData('text/plain', f.name); e.dataTransfer.effectAllowed = 'move'; });
@@ -554,7 +644,7 @@
       el('h2', { textContent: `★ Mes cartes favorites (${list.length})` }),
       button('+ Nouvelle zone', () => addZone(game)));
     if (list.length) {
-      head.append(button('↻ Vérifier les nouvelles offres', () => checkNewOffers(game, 10 * 60e3)),
+      head.append(button('↻ Vérifier les annonces', () => checkNewOffers(game, 10 * 60e3)),
         checkbox('Vérifier automatiquement (toutes les 6 h)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
         el('span', { className: 'cmf-status', textContent: homeStatus }));
     }
@@ -618,8 +708,16 @@
     if (!fav) return;
     // Premier contrôle d'une ancienne favorite : on pose seulement le repère
     const count = fav.seenMaxId ? ids.filter((id) => id > fav.seenMaxId).length : 0;
+    const sig = filterSig(url);
+    const snap = GM_getValue(SNAP + f.path, null);
+    const offers = offerMap(doc);
+    let goneCount = 0;
+    // L'instantané de la dernière visite n'est pas écrasé : la fiche montrera lesquelles ont disparu
+    if (snap && snap.sig === sig) goneCount = goneSince(snap, offers, isCapped(doc)).length;
+    else GM_setValue(SNAP + f.path, { sig, at: Date.now(), offers, gone: [], since: Date.now() });
     patchFav(f.path, {
       newCount: count,
+      goneCount,
       capped: count > 0 && !!doc.querySelector('#loadMoreButton'),
       seenMaxId: fav.seenMaxId || maxOf(...ids),
       checkedMaxId: maxOf(...ids),
