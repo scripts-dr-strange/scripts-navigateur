@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.6.0
-// @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types
+// @version      1.7.0
+// @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
 // @grant        GM_getValue
@@ -569,6 +569,105 @@
       button('✎ Modifier / ajouter', () => openEditor(fill), 'cmf-primary')));
   }
 
+  // ---------- Photos reçues dans une conversation ----------
+  function receivedPhotos() {
+    return [...document.querySelectorAll('.single-message:not(.is-own-message) .message-attachment')].map((box) => {
+      const link = box.querySelector('a[data-modal]');
+      const thumb = box.querySelector('img');
+      if (!link || !thumb) return null;
+      return { modal: link.getAttribute('data-modal'), thumb, name: text(box.querySelector('.message-filename')) };
+    }).filter(Boolean);
+  }
+
+  // Le lien de la photo en pleine résolution n'est valable que 60 s : on le demande au dernier moment
+  async function fullPhotoUrl(modal) {
+    const url = new URL(modal, location.origin);
+    if (url.origin !== location.origin) throw new Error('origine inattendue');
+    const res = await fetch(url.href, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!res.ok) throw new Error(`erreur ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const a = doc.querySelector('a[href*="amazonaws.com"]');
+    if (!a || !a.getAttribute('href').startsWith('https://')) throw new Error('lien introuvable');
+    return a.getAttribute('href');
+  }
+
+  const loadImage = (img, src) => new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error('image illisible'));
+    img.src = src;
+  });
+
+  function openGallery() {
+    const photos = receivedPhotos();
+    if (!photos.length) return;
+    // L'onglet doit être ouvert directement par le clic, sinon le navigateur le bloque
+    const win = window.open('', '_blank');
+    if (!win) { alert('Onglet bloqué : autorise les pop-ups pour cardmarket.com.'); return; }
+    const doc = win.document;
+    const make = (tag, props = {}, ...children) => {
+      const n = doc.createElement(tag);
+      Object.assign(n, props);
+      n.append(...children);
+      return n;
+    };
+    doc.title = `Photos - ${sellerFromPage()} (${photos.length})`;
+    doc.head.append(make('style', { textContent: `
+      body{margin:0;padding:12px;background:#151515;color:#eee;font:14px sans-serif}
+      h1{margin:0 0 4px;font-size:18px} p{margin:0 0 12px;color:#aaa}
+      main{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;align-items:start}
+      figure{margin:0;padding:6px;background:#222;border-radius:6px}
+      figure img{display:block;width:100%;max-height:88vh;object-fit:contain;cursor:zoom-in}
+      figure.zoom{grid-column:1/-1;overflow:auto}
+      figure.zoom img{width:auto;max-width:none;max-height:none;margin:auto;cursor:zoom-out}
+      figcaption{padding-top:4px;font-size:12px;color:#aaa}` }));
+    const grid = make('main');
+    doc.body.append(make('h1', { textContent: `${photos.length} photo(s) de ${sellerFromPage()}` }),
+      make('p', { textContent: 'Clic sur une photo : taille réelle. Recharger cet onglet efface les photos.' }), grid);
+
+    const jobs = photos.map((photo, i) => {
+      const img = make('img', { alt: photo.name, src: photo.thumb.src }); // vignette en attendant
+      const caption = make('figcaption', { textContent: `${i + 1}. Chargement...` });
+      const figure = make('figure', {}, img, caption);
+      img.addEventListener('click', () => figure.classList.toggle('zoom'));
+      grid.append(figure);
+      return { photo, img, caption, i };
+    });
+    const loadNext = async () => {
+      const job = jobs.shift();
+      if (!job || win.closed) return;
+      const { photo, img, caption, i } = job;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await loadImage(img, await fullPhotoUrl(photo.modal));
+          caption.textContent = `${i + 1}. ${img.naturalWidth} x ${img.naturalHeight} px`;
+          break;
+        } catch (e) {
+          if (attempt < 3) continue;
+          img.onload = img.onerror = null;
+          img.src = photo.thumb.src;
+          caption.textContent = `${i + 1}. Pleine résolution indisponible (${e.message}) : utilise "Download" dans la conversation.`;
+          break;
+        }
+      }
+      await loadNext();
+    };
+    for (let n = 0; n < 4; n++) loadNext(); // 4 chargements en parallèle
+  }
+
+  function renderPhotos() {
+    const bar = document.querySelector('.cmf-msg');
+    if (!bar) return;
+    const count = receivedPhotos().length;
+    let b = bar.querySelector('.cmf-photos');
+    if (!count) { if (b) b.remove(); return; }
+    if (!b) {
+      b = button('', openGallery, 'cmf-photos cmf-primary');
+      bar.prepend(b);
+    }
+    const label = `📷 Voir les ${count} photo(s) reçue(s)`;
+    if (b.textContent !== label) b.textContent = label;
+  }
+
   // ---------- Barre en haut du listing ----------
   function goTo(lang, cond) {
     const p = pageType();
@@ -679,6 +778,7 @@
     layout();
     renderHome();
     renderMessages();
+    renderPhotos();
     if (document.readyState !== 'loading') renderProductExtras();
     // Pas d'alerte "absente" tant que le listing n'est pas chargé
     if (document.readyState !== 'loading') renderMissing(flags, visibleIds);
