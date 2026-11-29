@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.10.0
+// @version      1.11.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -253,6 +253,8 @@
     .cmf-msg input{padding:3px 6px;font-size:12px;border:1px solid #999;border-radius:4px;min-width:200px}
     .cmf-msg input.cmf-offer{min-width:0;width:90px}
     .cmf-tpls{display:contents}
+    .cmf-msg a.cmf-listing{padding:3px 9px;border-radius:4px;background:#2e9e44;color:#fff;font-weight:600;text-decoration:none}
+    .cmf-msg a.cmf-listing[hidden]{display:none}
     .cmf-msg button,.cmf-modal button{padding:3px 9px;font-size:12px;border:1px solid #777;border-radius:4px;background:#fff;color:#222;cursor:pointer}
     .cmf-msg button.cmf-primary,.cmf-modal button.cmf-primary{background:#0d5fb3;border-color:#0d5fb3;color:#fff}
     .cmf-modal{position:fixed;inset:0;z-index:100001;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
@@ -776,11 +778,14 @@
     const recent = GM_getValue('recent', []);
     const names = new Map(recent.concat(favorites()).map((c) => [c.path, c.name]));
     const slug = (path) => (path || '').replace(/\/$/, '').split('/').pop().replace(/-/g, ' ');
-    const flagged = allFlags().filter((f) => f.seller === seller).sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((f) => names.get(f.product) || slug(f.product));
-    const seen = recent.filter((r) => (r.sellers || []).includes(seller)).map((r) => r.name);
-    const likely = [...new Set(flagged.concat(seen))].filter(Boolean);
-    return { best: likely[0] || '', all: [...new Set(likely.concat(recent.map((r) => r.name)))].filter(Boolean) };
+    const flagged = allFlags().filter((f) => f.seller === seller && f.product).sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((f) => ({ path: f.product, name: names.get(f.product) || slug(f.product) }));
+    const seen = recent.filter((r) => (r.sellers || []).includes(seller));
+    const cards = flagged.concat(seen, recent, favorites()).filter((c) => c.name);
+    const paths = new Map();
+    cards.forEach((c) => { if (!paths.has(c.name)) paths.set(c.name, c.path); }); // la plus probable d'abord
+    const best = flagged.concat(seen)[0];
+    return { best: best ? best.name : '', all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths };
   }
 
   function insertTemplate(area, tpl, card, price) {
@@ -835,6 +840,18 @@
     const card = el('input', { type: 'text', value: suggestions.best, placeholder: 'Nom de la carte' });
     card.setAttribute('list', 'cmf-cards');
     const cards = el('datalist', { id: 'cmf-cards' }, ...suggestions.all.map((n) => el('option', { value: n })));
+    // Lien vers le listing de la carte ; nom saisi à la main : recherche Cardmarket
+    const listing = el('a', { className: 'cmf-listing', target: '_blank', rel: 'noopener', textContent: '↗ Listing' });
+    const updateListing = () => {
+      const name = card.value.trim();
+      const path = suggestions.paths.get(name);
+      const game = location.pathname.split('/')[2];
+      listing.hidden = !name;
+      listing.href = path ? `/${langPrefix()}${path}` : `/${langPrefix()}/${game}/Products/Search?searchString=${encodeURIComponent(name)}`;
+      listing.title = path ? 'Ouvrir le listing de la carte (nouvel onglet)' : 'Chercher cette carte (nouvel onglet)';
+    };
+    card.addEventListener('input', updateListing);
+    updateListing();
     const price = el('input', { type: 'text', inputMode: 'decimal', placeholder: 'Prix offre', className: 'cmf-offer' });
     const buttons = el('span', { className: 'cmf-tpls' });
     const fill = () => buttons.replaceChildren(...templates().map((t) => {
@@ -845,7 +862,7 @@
     fill();
     // Entrée dans un champ ne doit pas envoyer le message
     [card, price].forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }));
-    area.form.before(el('div', { className: 'cmf-msg' }, card, cards, price, buttons,
+    area.form.before(el('div', { className: 'cmf-msg' }, card, cards, listing, price, buttons,
       button('✎ Modifier / ajouter', () => openEditor(fill), 'cmf-primary')));
   }
 
