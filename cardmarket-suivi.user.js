@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.7.0
+// @version      1.8.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  const DEFAULTS = { auto: true, scroll: true, lang: 2, cond: 3 }; // 2 = Français, 3 = EX
+  const DEFAULTS = { auto: true, scroll: true, autoCheck: false, lang: 2, cond: 3 }; // 2 = Français, 3 = EX
   const LANGS = { 0: 'Toutes', 1: 'Anglais', 2: 'Français', 3: 'Allemand', 4: 'Espagnol', 5: 'Italien', 6: 'Chinois simplifié', 7: 'Japonais', 8: 'Portugais', 10: 'Coréen', 11: 'Chinois traditionnel' };
   const CONDS = { 0: 'Tous', 1: 'MT', 2: 'NM', 3: 'EX', 4: 'GD', 5: 'LP', 6: 'PL', 7: 'PO' };
   // color : bouton actif et liseré ; row : fond de ligne ; ink : couleur de l'icône sur le bouton actif ; icon : tracé SVG 24x24
@@ -222,7 +222,17 @@
     .cmf-bar .cmf-fav{margin-left:0;border-color:#b58900}
     .cmf-bar .cmf-fav.cmf-on{background:#ffd54a}
     .cmf-home{margin:16px auto}
-    .cmf-home h2{font-size:20px;margin-bottom:10px}
+    .cmf-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;font-size:13px}
+    .cmf-head h2{margin:0;font-size:20px}
+    .cmf-head label{display:flex;align-items:center;gap:5px;margin:0}
+    .cmf-head button,.cmf-zone-title button{padding:2px 9px;font-size:12px;border:1px solid #777;border-radius:4px;background:#fff;color:#222;cursor:pointer}
+    .cmf-zone-title button:disabled{opacity:.35;cursor:default}
+    .cmf-status{color:#0d5fb3}
+    .cmf-zone{margin-bottom:10px;padding:8px;border:1px dashed #b8c4d4;border-radius:8px}
+    .cmf-zone-title{display:flex;align-items:center;gap:5px;margin-bottom:6px}
+    .cmf-zone-title h3{margin:0 6px 0 0;font-size:15px}
+    .cmf-zone .cmf-grid p{margin:0;font-size:12px;color:#888}
+    .cmf-over{outline:2px solid #0d5fb3;outline-offset:1px}
     .cmf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
     .cmf-card{position:relative;border:1px solid #ccd5e0;border-radius:6px;background:#fff}
     .cmf-card a{display:flex;gap:10px;padding:6px 26px 6px 6px;color:#222;text-decoration:none}
@@ -230,8 +240,8 @@
     .cmf-card img{flex:0 0 46px;width:46px;height:64px;object-fit:cover;border-radius:3px;background:#e5e9ef}
     .cmf-card a span{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.35}
     .cmf-card strong{font-size:13px}
-    .cmf-card small{font-size:11px;color:#666}
-    .cmf-card small.cmf-price{color:#0d5fb3}
+    .cmf-card{cursor:grab}
+    .cmf-card em.cmf-new{align-self:flex-start;margin-top:4px;padding:1px 8px;border-radius:10px;background:#d93025;color:#fff;font-size:11px;font-style:normal;font-weight:600}
     .cmf-card .cmf-remove{position:absolute;top:3px;right:5px;padding:0 4px;border:0;background:none;color:#999;cursor:pointer}
     .cmf-msg{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;padding:6px 8px;background:#eef4fb;border:1px solid #9bb0c9;border-radius:6px;font-size:12px}
     .cmf-msg input{padding:3px 6px;font-size:12px;border:1px solid #999;border-radius:4px;min-width:200px}
@@ -394,22 +404,17 @@
     return { path, game: gameOf(path), name, set, img };
   }
 
-  // Prix le plus bas affiché, avec les filtres en cours
-  function lowestOffer() {
-    const offers = [...document.querySelectorAll('.article-row')].map(readRow).filter((d) => d && d.price != null);
-    if (!offers.length) return null;
-    const best = offers.reduce((a, b) => (b.price < a.price ? b : a));
-    const q = new URL(location.href).searchParams;
-    const filters = [CONDS[q.get('minCondition')], LANGS[q.get('language')]].filter(Boolean).join(' ');
-    return { from: best.priceText, filters };
-  }
+  // Les numéros d'annonce sont croissants : une offre au-dessus du repère est considérée comme nouvelle
+  const offerIds = (root) => [...root.querySelectorAll('.article-row')]
+    .map((r) => Number((r.id.match(/^(?:articleRow|stockRow)(\d+)$/) || [])[1])).filter(Boolean);
+  const maxOf = (...values) => Math.max(0, ...values.filter(Number.isFinite));
 
   const favKey = (card) => FAV + card.path;
   function toggleFavorite() {
     const card = readCard();
     if (!card) return;
     if (GM_getValue(favKey(card), null)) GM_deleteValue(favKey(card));
-    else GM_setValue(favKey(card), Object.assign({}, card, lowestOffer(), { addedAt: Date.now(), seenAt: Date.now() }));
+    else GM_setValue(favKey(card), Object.assign({}, card, { addedAt: Date.now(), seenMaxId: maxOf(...offerIds(document)), newCount: 0 }));
     renderAll();
   }
 
@@ -432,9 +437,12 @@
       b.classList.toggle('cmf-on', !!fav);
       b.title = fav ? 'Retirer des favoris' : 'Ajouter la carte aux favoris';
     });
-    const offer = lowestOffer();
-    if (fav && offer && (fav.from !== offer.from || fav.filters !== offer.filters || fav.img !== card.img)) {
-      GM_setValue(favKey(card), Object.assign({}, fav, card, offer, { seenAt: Date.now() }));
+    // Visite de la carte : les offres sont considérées comme vues
+    if (fav) {
+      const seen = maxOf(fav.seenMaxId, fav.checkedMaxId, ...offerIds(document));
+      if (seen !== fav.seenMaxId || fav.newCount || fav.img !== card.img) {
+        GM_setValue(favKey(card), Object.assign({}, fav, card, { seenMaxId: seen, newCount: 0, capped: false }));
+      }
     }
     // Historique des cartes consultées : sert à préremplir les messages
     const sellers = [...new Set([...document.querySelectorAll('.article-row .seller-name a')].map(text))];
@@ -445,12 +453,95 @@
     }
   }
 
+  const homeGame = () => (location.pathname.match(/^\/[a-z]{2}\/([^/]+)\/?$/) || [])[1] || '';
+  const zonesOf = (game) => GM_getValue(`zones:${game}`, []);
+  const saveZones = (game, zones) => GM_setValue(`zones:${game}`, zones);
+  const byOrder = (a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || a.name.localeCompare(b.name, 'fr');
+  const patchFav = (path, patch) => {
+    const f = GM_getValue(FAV + path, null);
+    if (f) GM_setValue(FAV + path, Object.assign({}, f, patch));
+  };
+
+  function addZone(game) {
+    const name = (prompt('Nom de la nouvelle zone ?') || '').trim();
+    if (!name) return;
+    saveZones(game, zonesOf(game).concat({ id: `z${Date.now()}`, name }));
+    renderAll();
+  }
+  function renameZone(game, zone) {
+    const name = (prompt('Nouveau nom de la zone ?', zone.name) || '').trim();
+    if (!name) return;
+    saveZones(game, zonesOf(game).map((z) => (z.id === zone.id ? Object.assign({}, z, { name }) : z)));
+    renderAll();
+  }
+  function deleteZone(game, zone) {
+    if (!confirm(`Supprimer la zone "${zone.name}" ? Les cartes restent en favoris, dans "Sans zone".`)) return;
+    saveZones(game, zonesOf(game).filter((z) => z.id !== zone.id));
+    favorites().filter((f) => f.zone === zone.id).forEach((f) => patchFav(f.path, { zone: '' }));
+    renderAll();
+  }
+  function moveZone(game, index, step) {
+    const zones = zonesOf(game);
+    const [z] = zones.splice(index, 1);
+    zones.splice(index + step, 0, z);
+    saveZones(game, zones);
+    renderAll();
+  }
+
+  // Déplace une carte dans une zone, avant la carte visée ou à la fin
+  function moveCard(game, path, zoneId, beforePath) {
+    if (path === beforePath) return;
+    const known = new Set(zonesOf(game).map((z) => z.id));
+    const list = favorites().filter((f) => f.game === game && f.path !== path && (known.has(f.zone) ? f.zone : '') === zoneId).sort(byOrder).map((f) => f.path);
+    const at = beforePath ? list.indexOf(beforePath) : -1;
+    list.splice(at < 0 ? list.length : at, 0, path);
+    list.forEach((p, order) => patchFav(p, { zone: zoneId, order }));
+    renderAll();
+  }
+
+  let dragged = '';
+  function dropTarget(node, onDrop) {
+    node.addEventListener('dragover', (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); node.classList.add('cmf-over'); } });
+    node.addEventListener('dragleave', () => node.classList.remove('cmf-over'));
+    node.addEventListener('drop', (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+      node.classList.remove('cmf-over');
+      const path = dragged;
+      dragged = '';
+      onDrop(path);
+    });
+  }
+
+  function favCard(game, zoneId, f) {
+    const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
+    if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(f.img)) thumb.src = f.img;
+    const label = el('span', {}, el('strong', { textContent: f.name }));
+    if (f.newCount) {
+      const n = `${f.newCount}${f.capped ? '+' : ''}`;
+      label.append(el('em', { className: 'cmf-new', textContent: `● ${n} nouvelle${f.newCount > 1 ? 's' : ''} offre${f.newCount > 1 ? 's' : ''}` }));
+    }
+    const link = el('a', { href: `/${langPrefix()}${f.path}`, draggable: false,
+      title: [f.set, f.checkedAt ? `Vérifié le ${fmtDate(f.checkedAt)}${f.filters ? ` (${f.filters})` : ''}` : ''].filter(Boolean).join('\n') }, thumb, label);
+    const remove = button('✕', () => { GM_deleteValue(favKey(f)); renderAll(); }, 'cmf-remove');
+    remove.title = 'Retirer des favoris';
+    const card = el('div', { className: 'cmf-card', draggable: true }, link, remove);
+    card.addEventListener('dragstart', (e) => { dragged = f.path; e.dataTransfer.setData('text/plain', f.name); e.dataTransfer.effectAllowed = 'move'; });
+    card.addEventListener('dragend', () => { dragged = ''; });
+    dropTarget(card, (path) => moveCard(game, path, zoneId, f.path));
+    return card;
+  }
+
+  let homeStatus = '';
   function renderHome() {
-    const m = location.pathname.match(/^\/[a-z]{2}\/([^/]+)\/?$/);
+    const game = homeGame();
     const main = document.querySelector('main');
-    if (!m || !main) return;
-    const list = favorites().filter((f) => f.game === m[1]).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-    const sig = JSON.stringify(list);
+    if (!game || !main) return;
+    const list = favorites().filter((f) => f.game === game).sort(byOrder);
+    const zones = zonesOf(game);
+    const auto = settings().autoCheck;
+    const sig = JSON.stringify([list, zones, homeStatus, auto]);
     let box = main.querySelector('.cmf-home');
     if (box && box.dataset.sig === sig) return;
     if (!box) {
@@ -459,21 +550,110 @@
       if (carousel) carousel.after(box); else main.prepend(box);
     }
     box.dataset.sig = sig;
-    const grid = el('div', { className: 'cmf-grid' });
-    list.forEach((f) => {
-      const thumb = el('img', { alt: '', loading: 'lazy' });
-      if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(f.img)) thumb.src = f.img;
-      const link = el('a', { href: `/${langPrefix()}${f.path}` }, thumb,
-        el('span', {},
-          el('strong', { textContent: f.name }),
-          el('small', { textContent: f.set || '' }),
-          el('small', { className: 'cmf-price', textContent: f.from ? `Dès ${f.from}${f.filters ? ` (${f.filters})` : ''} - vu le ${day(f.seenAt)}` : '' })));
-      const remove = button('✕', () => { GM_deleteValue(favKey(f)); renderAll(); }, 'cmf-remove');
-      remove.title = 'Retirer des favoris';
-      grid.append(el('div', { className: 'cmf-card' }, link, remove));
+    const head = el('div', { className: 'cmf-head' },
+      el('h2', { textContent: `★ Mes cartes favorites (${list.length})` }),
+      button('+ Nouvelle zone', () => addZone(game)));
+    if (list.length) {
+      head.append(button('↻ Vérifier les nouvelles offres', () => checkNewOffers(game, 10 * 60e3)),
+        checkbox('Vérifier automatiquement (toutes les 6 h)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
+        el('span', { className: 'cmf-status', textContent: homeStatus }));
+    }
+    box.replaceChildren(head);
+    if (!list.length) box.append(el('p', { textContent: 'Aucune favorite pour ce jeu. Utilise "☆ Ajouter aux favoris" sur la page d\'une carte.' }));
+    if (!list.length && !zones.length) return;
+
+    const known = new Set(zones.map((z) => z.id));
+    const section = (zone, index) => {
+      const id = zone ? zone.id : '';
+      const cards = list.filter((f) => (known.has(f.zone) ? f.zone : '') === id);
+      const title = el('div', { className: 'cmf-zone-title' }, el('h3', { textContent: `${zone ? zone.name : 'Sans zone'} (${cards.length})` }));
+      if (zone) {
+        const tool = (label, hint, action, disabled) => { const b = button(label, action); b.title = hint; b.disabled = !!disabled; title.append(b); };
+        tool('↑', 'Monter la zone', () => moveZone(game, index, -1), index === 0);
+        tool('↓', 'Descendre la zone', () => moveZone(game, index, 1), index === zones.length - 1);
+        tool('✎', 'Renommer la zone', () => renameZone(game, zone));
+        tool('✕', 'Supprimer la zone', () => deleteZone(game, zone));
+      }
+      const grid = el('div', { className: 'cmf-grid' }, ...cards.map((f) => favCard(game, id, f)));
+      if (!cards.length) grid.append(el('p', { textContent: 'Glisse une carte ici.' }));
+      const node = el('div', { className: 'cmf-zone' }, title, grid);
+      dropTarget(node, (path) => moveCard(game, path, id, ''));
+      return node;
+    };
+    zones.forEach((z, i) => box.append(section(z, i)));
+    if (!zones.length || list.some((f) => !known.has(f.zone))) box.append(section(null));
+  }
+
+  // ---------- Nouvelles offres ----------
+  const AUTO_DELAY = 6 * 3600e3;
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function fetchOffers(url) {
+    const res = await fetch(url.href, { credentials: 'same-origin' });
+    if (res.status === 403 || res.status === 429) throw Object.assign(new Error('bloqué'), { blocked: true });
+    if (!res.ok) throw new Error(`erreur ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    // Page sans listing (vérification anti-robot, maintenance) : on ne conclut rien
+    if (!doc.querySelector('.article-table, #FilterForm')) throw Object.assign(new Error('bloqué'), { blocked: true });
+    return doc;
+  }
+
+  // Mêmes filtres que ceux appliqués à l'arrivée sur la carte, repli de langue compris
+  async function checkCard(f) {
+    const s = settings();
+    const url = new URL(`/${langPrefix()}${f.path}`, location.origin);
+    let lang = Number(s.lang);
+    if (lang) url.searchParams.set('language', lang);
+    if (Number(s.cond) && Number(s.cond) < 7) url.searchParams.set('minCondition', s.cond);
+    let doc = await fetchOffers(url);
+    const offered = [...doc.querySelectorAll('#FilterForm input[name^="language["]')].map((i) => Number(i.value));
+    if (lang && offered.length && !offered.includes(lang)) {
+      lang = offered.includes(FALLBACK_LANG) ? FALLBACK_LANG : 0;
+      if (lang) url.searchParams.set('language', lang); else url.searchParams.delete('language');
+      await pause(3000);
+      doc = await fetchOffers(url);
+    }
+    const ids = offerIds(doc);
+    const fav = GM_getValue(FAV + f.path, null);
+    if (!fav) return;
+    // Premier contrôle d'une ancienne favorite : on pose seulement le repère
+    const count = fav.seenMaxId ? ids.filter((id) => id > fav.seenMaxId).length : 0;
+    patchFav(f.path, {
+      newCount: count,
+      capped: count > 0 && !!doc.querySelector('#loadMoreButton'),
+      seenMaxId: fav.seenMaxId || maxOf(...ids),
+      checkedMaxId: maxOf(...ids),
+      checkedAt: Date.now(),
+      filters: [CONDS[url.searchParams.get('minCondition')], LANGS[lang || 0]].filter(Boolean).join(' '),
     });
-    box.replaceChildren(el('h2', { textContent: `★ Mes cartes favorites (${list.length})` }),
-      list.length ? grid : el('p', { textContent: 'Aucune favorite pour ce jeu. Utilise "☆ Ajouter aux favoris" sur la page d\'une carte.' }));
+  }
+
+  let checking = false;
+  async function checkNewOffers(game, maxAge) {
+    if (checking || Date.now() - GM_getValue('checkLock', 0) < 20000) return;
+    const due = favorites().filter((f) => f.game === game && Date.now() - (f.checkedAt || 0) > maxAge);
+    if (!due.length) { homeStatus = 'Déjà vérifié récemment.'; renderAll(); return; }
+    checking = true;
+    try {
+      for (let i = 0; i < due.length; i++) {
+        GM_setValue('checkLock', Date.now());
+        homeStatus = `Vérification ${i + 1} / ${due.length}...`;
+        renderAll();
+        if (i) await pause(3000 + Math.random() * 3000); // rythme volontairement lent
+        try {
+          await checkCard(due[i]);
+        } catch (e) {
+          if (e.blocked) throw e;
+        }
+      }
+      homeStatus = 'Vérification terminée.';
+    } catch (e) {
+      homeStatus = 'Cardmarket a bloqué la vérification : ouvre une carte, puis réessaie plus tard.';
+      saveSettings({ autoCheck: false });
+    }
+    checking = false;
+    GM_setValue('checkLock', 0);
+    renderAll();
   }
 
   // ---------- Messages types ----------
@@ -692,7 +872,8 @@
   }
 
   function exportData() {
-    const data = { flags: allFlags(), favorites: favorites(), templates: templates() };
+    const zones = Object.fromEntries(GM_listValues().filter((k) => k.startsWith('zones:')).map((k) => [k.slice(6), GM_getValue(k)]));
+    const data = { flags: allFlags(), favorites: favorites(), zones, templates: templates() };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = el('a', { href: URL.createObjectURL(blob), download: `cardmarket-suivi-${new Date().toISOString().slice(0, 10)}.json` });
     a.click();
@@ -712,6 +893,11 @@
         });
         const favs = (data.favorites || []).filter((f) => f && typeof f.path === 'string' && f.name);
         favs.forEach((f) => GM_setValue(favKey(f), f));
+        Object.entries(data.zones || {}).forEach(([game, list2]) => {
+          if (!Array.isArray(list2)) return;
+          const have = zonesOf(game);
+          saveZones(game, have.concat(list2.filter((z) => z && z.id && z.name && !have.some((h) => h.id === z.id))));
+        });
         if (Array.isArray(data.templates) && data.templates.every((t) => t && typeof t.text === 'string') &&
           confirm('Remplacer aussi les messages types par ceux du fichier ?')) GM_setValue('templates', data.templates);
         alert(`${valid.length} flag(s) et ${favs.length} favori(s) lus.`);
@@ -793,6 +979,7 @@
       if (f.getAttribute('id') === 'FilterForm' || f.querySelector('[name="userInventoryFilterMode"]')) markManual();
     }, true);
     renderAll();
+    if (homeGame() && settings().autoCheck) checkNewOffers(homeGame(), AUTO_DELAY);
     // "Show more results" et autres chargements dynamiques
     let timer = null;
     new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(renderAll, 200); })
