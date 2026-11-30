@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.11.0
+// @version      1.12.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -33,7 +33,7 @@
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 15h8 M9 9h.01 M15 9h.01' }, // visage neutre
     bad: { label: 'État non conforme', short: 'Non conf.', color: '#d93025', row: '#f5aea8', ink: '#fff',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 16.5s1.5-2.5 4-2.5s4 2.5 4 2.5 M9 9h.01 M15 9h.01' }, // sourire inversé
-    firm: { label: 'Non négociable', short: 'Non négo.', color: '#c8ad7f', row: '#efe3c8', ink: '#222', gap: true,
+    firm: { label: 'Non négociable', short: 'Non négo.', color: '#ffe500', row: '#fff67a', ink: '#222', gap: true,
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
       icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
@@ -162,15 +162,30 @@
   // ---------- Stockage des flags ----------
   const getFlag = (id) => GM_getValue(FLAG + id, null);
   const allFlags = () => GM_listValues().filter((k) => k.startsWith(FLAG)).map((k) => GM_getValue(k)).filter(Boolean);
-  const isRequest = (st) => st === 'sent' || st === 'relance' || st === 'offer';
+  // Emplacements cumulables : un état + un bouton prix (offre / non négo / trop cher).
+  // "Demande envoyée" et "Relance" restent seuls.
+  const SLOT = { sent: 'follow', relance: 'follow', offer: 'price', firm: 'price', expensive: 'price', ok: 'state', meh: 'state', bad: 'state' };
+  const SLOT_ORDER = ['follow', 'state', 'price'];
+  // Les flags posés avant le cumul n'ont qu'un champ "status"
+  const statusesOf = (f) => (f ? (f.statuses || [f.status]).filter((k) => STATUS[k]) : []);
+  const labelOf = (f) => statusesOf(f).map((k) => STATUS[k].label).join(' + ');
+  const isRequest = (list) => list.some((k) => k === 'sent' || k === 'relance' || k === 'offer');
 
-  function setStatus(data, status) {
+  function toggled(list, key) {
+    if (list.includes(key)) return list.filter((k) => k !== key);
+    const slot = SLOT[key];
+    const kept = slot === 'follow' ? [] : list.filter((k) => SLOT[k] !== 'follow' && SLOT[k] !== slot);
+    return kept.concat(key).sort((a, b) => SLOT_ORDER.indexOf(SLOT[a]) - SLOT_ORDER.indexOf(SLOT[b]));
+  }
+
+  function setStatuses(data, statuses) {
     const old = getFlag(data.id);
-    // Demande envoyée -> Relance : on garde le prix et l'état de la demande d'origine
-    const keep = old && isRequest(old.status) && isRequest(status);
+    const before = statusesOf(old);
+    // Prix et état de référence conservés tant qu'on complète le même suivi (ou d'une demande à l'autre)
+    const keep = !!old && (statuses.some((k) => before.includes(k)) || (isRequest(before) && isRequest(statuses)));
     const snap = keep ? old : data;
     GM_setValue(FLAG + data.id, {
-      id: data.id, status,
+      id: data.id, status: statuses[0], statuses,
       price: snap.price, priceText: snap.priceText, cond: snap.cond,
       comment: data.comment, seller: data.seller, product: data.product,
       createdAt: keep ? old.createdAt : Date.now(),
@@ -201,6 +216,8 @@
     .article-row[data-cmf=changed]{background-color:#ffd3a1!important;box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf=suspect]{box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf] div:not(.cmf-side):not(.cmf-note){background-color:transparent!important}
+    ${['offer', 'firm', 'expensive'].map((k) => [k, STATUS[k]]).concat([['changed', { row: '#ffd3a1', color: '#f57c00' }]])
+      .map(([k, st]) => `.article-row[data-cmf][data-cmf-price=${k}] div.col-offer.col-offer{background-color:${st.row}!important;box-shadow:inset 0 0 0 2px ${st.color}}`).join('\n    ')}
     .article-row{position:relative}
     .article-row[data-cmf] .cmf-side,.article-row[data-cmf] .cmf-side div,.article-row .cmf-side,.article-row .cmf-side div{background-color:transparent!important;border:0!important;box-shadow:none!important}
     .article-row>.cmf-side{position:absolute;top:0;bottom:0;left:calc(100% + 16px);display:flex;align-items:center;gap:4px;width:var(--cmf-w,260px)!important;max-width:none!important;padding:0;white-space:nowrap}
@@ -280,9 +297,9 @@
   function toggleStatus(row, status) {
     const data = readRow(row);
     if (!data) return;
-    const flag = getFlag(data.id);
-    if (flag && flag.status === status) GM_deleteValue(FLAG + data.id);
-    else setStatus(data, status);
+    const next = toggled(statusesOf(getFlag(data.id)), status);
+    if (next.length) setStatuses(data, next);
+    else GM_deleteValue(FLAG + data.id);
     renderAll();
   }
 
@@ -345,13 +362,15 @@
     const flag = getFlag(data.id);
     const changes = flag ? diff(flag, data) : [];
     const old = flag ? null : findPredecessor(data, flags, visibleIds);
-    const sig = JSON.stringify([flag && [flag.status, flag.updatedAt], changes, data.price, data.cond, old && old.id]);
+    const sig = JSON.stringify([flag && [statusesOf(flag), flag.updatedAt], changes, data.price, data.cond, old && old.id]);
     if (side.dataset.sig === sig) return;
     side.dataset.sig = sig;
     delete row.dataset.cmf;
+    delete row.dataset.cmfPrice;
+    const active = statusesOf(flag);
     side.querySelectorAll('.cmf-btn').forEach((b) => {
       const key = b.dataset.status;
-      const on = !!flag && flag.status === key;
+      const on = active.includes(key);
       b.setAttribute('aria-pressed', on);
       b.style.background = on ? STATUS[key].color : '';
       b.style.borderColor = on ? STATUS[key].color : '';
@@ -365,9 +384,13 @@
 
     if (flag) {
       const changed = changes.length > 0;
-      // Seules demande, relance et offre passent en orange ; les autres statuts gardent leur couleur (note orange)
-      row.dataset.cmf = changed && isRequest(flag.status) ? 'changed' : flag.status;
-      note.title = `${STATUS[flag.status].label}\nSuivi depuis le ${fmtDate(flag.createdAt)}\nMis à jour le ${fmtDate(flag.updatedAt)}`;
+      // Demande, relance et offre passent en orange si l'annonce change ; avec un état, seule la colonne prix change
+      const alert = changed && isRequest(active);
+      const state = active.find((k) => SLOT[k] === 'state');
+      const priceKey = active.find((k) => SLOT[k] === 'price');
+      row.dataset.cmf = !state && alert ? 'changed' : state || active[0];
+      if (state && priceKey) row.dataset.cmfPrice = alert ? 'changed' : priceKey;
+      note.title = `${labelOf(flag)}\nSuivi depuis le ${fmtDate(flag.createdAt)}\nMis à jour le ${fmtDate(flag.updatedAt)}`;
       if (changed) {
         note.classList.add('cmf-alert');
         note.title += `\n${changes.join('\n')}`;
@@ -375,12 +398,12 @@
         ok.title = 'Valider le changement';
         note.append(ok, el('span', { textContent: shortDiff(flag, data) }));
       } else {
-        note.append(el('span', { textContent: `${STATUS[flag.status].short} ${day(flag.updatedAt)}` }));
+        note.append(el('span', { textContent: `${active.map((k) => STATUS[k].short).join(' + ')} ${day(flag.updatedAt)}` }));
       }
     } else if (old) {
       row.dataset.cmf = 'suspect';
       note.classList.add('cmf-alert');
-      note.title = `Possible annonce modifiée : ce vendeur avait une offre suivie (${STATUS[old.status].label}, ${old.cond}, ${old.priceText}) non affichée ici.\n${diff(old, data).join('\n')}`;
+      note.title = `Possible annonce modifiée : ce vendeur avait une offre suivie (${labelOf(old)}, ${old.cond}, ${old.priceText}) non affichée ici.\n${diff(old, data).join('\n')}`;
       const take = button('Reprendre', () => {
         // On conserve l'ancien prix/état pour que la ligne passe en orange
         GM_setValue(FLAG + data.id, Object.assign({}, old, { id: data.id, comment: data.comment, updatedAt: Date.now() }));
@@ -506,7 +529,7 @@
     const details = el('details', { open: true }, el('summary', { textContent: `${gone.length} annonce(s) disparue(s) depuis ta dernière visite (${fmtDate(snap.since)}) : vendues, retirées ou sorties des filtres` }));
     gone.forEach((o) => {
       const flag = getFlag(o.id);
-      details.append(el('div', {}, [o.seller, o.cond, o.priceText, o.comment, flag && `⚑ ${STATUS[flag.status].label}`].filter(Boolean).join(' - ')));
+      details.append(el('div', {}, [o.seller, o.cond, o.priceText, o.comment, flag && `⚑ ${labelOf(flag)}`].filter(Boolean).join(' - ')));
     });
     box.append(details);
   }
@@ -1065,7 +1088,7 @@
     if (!missing.length) return;
     const details = el('details', {}, el('summary', { textContent: `⚠ ${missing.length} offre(s) suivie(s) non affichée(s) : filtres, "Show more results", vendue ou modifiée` }));
     missing.forEach((f) => {
-      const line = el('div', {}, `${f.seller} - ${f.cond} - ${f.priceText} - ${STATUS[f.status].label} (${fmtDate(f.updatedAt)})`);
+      const line = el('div', {}, `${f.seller} - ${f.cond} - ${f.priceText} - ${labelOf(f)} (${fmtDate(f.updatedAt)})`);
       line.append(button('Retirer', () => { GM_deleteValue(FLAG + f.id); renderAll(); }));
       details.append(line);
     });
