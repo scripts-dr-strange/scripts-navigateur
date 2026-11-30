@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.15.0
+// @version      1.16.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -37,6 +37,8 @@
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
       icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
+    mark: { label: 'Flag', short: 'Flag', color: '#e0529c', row: '#fde6f5', ink: '#fff', gap: true,
+      icon: 'M5 21V4 M5 4h13l-3 4.5 3 4.5H5' }, // drapeau
   };
   const FLAG = 'flag:';
   const FALLBACK_LANG = 7; // Japonais, si la page ne propose pas la langue par défaut
@@ -170,10 +172,10 @@
   // ---------- Stockage des flags ----------
   const getFlag = (id) => GM_getValue(FLAG + id, null);
   const allFlags = () => GM_listValues().filter((k) => k.startsWith(FLAG)).map((k) => GM_getValue(k)).filter(Boolean);
-  // Emplacements cumulables : un état + un bouton prix (offre / non négo / trop cher).
-  // "Demande envoyée" et "Relance" restent seuls.
-  const SLOT = { sent: 'follow', relance: 'follow', offer: 'price', firm: 'price', expensive: 'price', ok: 'state', meh: 'state', bad: 'state' };
-  const SLOT_ORDER = ['follow', 'state', 'price'];
+  // Emplacements cumulables : un état + un bouton prix (offre / non négo / trop cher) + le flag simple.
+  // "Demande envoyée" et "Relance" ne se cumulent qu'avec le flag. Le flag a la priorité de couleur la plus faible.
+  const SLOT = { sent: 'follow', relance: 'follow', offer: 'price', firm: 'price', expensive: 'price', ok: 'state', meh: 'state', bad: 'state', mark: 'mark' };
+  const SLOT_ORDER = ['follow', 'state', 'price', 'mark'];
   // Les flags posés avant le cumul n'ont qu'un champ "status"
   const statusesOf = (f) => (f ? (f.statuses || [f.status]).filter((k) => STATUS[k]) : []);
   const labelOf = (f) => statusesOf(f).map((k) => STATUS[k].label).join(' + ');
@@ -182,7 +184,8 @@
   function toggled(list, key) {
     if (list.includes(key)) return list.filter((k) => k !== key);
     const slot = SLOT[key];
-    const kept = slot === 'follow' ? [] : list.filter((k) => SLOT[k] !== 'follow' && SLOT[k] !== slot);
+    const kept = slot === 'mark' ? list
+      : list.filter((k) => SLOT[k] === 'mark' || (slot !== 'follow' && SLOT[k] !== 'follow' && SLOT[k] !== slot));
     return kept.concat(key).sort((a, b) => SLOT_ORDER.indexOf(SLOT[a]) - SLOT_ORDER.indexOf(SLOT[b]));
   }
 
@@ -247,6 +250,21 @@
     .cmf-bar button{margin-left:0}
     .cmf-bar .cmf-primary{background:#0d5fb3;border-color:#0d5fb3;color:#fff}
     .cmf-bar details{margin-top:6px}
+    .cmf-bar button.cmf-only-btn{font-weight:600;border-color:${STATUS.mark.color};background:${STATUS.mark.row}}
+    .cmf-bar button.cmf-only-btn[aria-pressed=true]{background:${STATUS.mark.color};color:#fff}
+    .cmf-bar button.cmf-only-btn:disabled{opacity:.55;cursor:default}
+    html.cmf-only .article-table,html.cmf-only .pagination,html.cmf-only #loadMoreButton{display:none!important}
+    .cmf-marked:not(:empty){margin-top:8px}
+    .cmf-marked p{margin:6px 0 0;font-size:11px;color:#555}
+    .cmf-mrow{display:grid;grid-template-columns:minmax(160px,2fr) 40px 100px minmax(80px,2fr) minmax(120px,1.5fr) 100px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;margin-bottom:3px;border-radius:4px}
+    .cmf-mrow a{font-weight:600}
+    .cmf-mprice{font-weight:600;padding:2px 4px;border-radius:4px;white-space:nowrap}
+    .cmf-chips{display:flex;flex-wrap:wrap;gap:3px}
+    .cmf-chips span{padding:1px 6px;border-radius:9px;font-size:11px}
+    .cmf-changed{color:#b34700;font-weight:600}
+    ${Object.entries(STATUS).map(([k, st]) => `.cmf-mrow[data-status=${k}]{background:${st.row};box-shadow:inset 5px 0 0 ${st.color}}`).join('\n    ')}
+    ${['offer', 'firm', 'expensive'].map((k) => `.cmf-mprice[data-cmf-price=${k}]{background:${STATUS[k].row};box-shadow:inset 0 0 0 2px ${STATUS[k].color}}`).join('\n    ')}
+    .cmf-profile{display:inline-block;margin:8px 0;padding:7px 14px;border:1px solid ${STATUS.mark.color};border-radius:6px;background:${STATUS.mark.row};color:#222;font-weight:600}
     .cmf-fav{margin-left:12px;padding:3px 10px;border:1px solid #b58900;border-radius:5px;background:#fff;color:#7a5c00;font-size:13px;font-weight:600;vertical-align:middle;cursor:pointer}
     .cmf-fav.cmf-on{background:#ffd54a;color:#222}
     .cmf-bar .cmf-fav{margin-left:0;border-color:#b58900}
@@ -349,7 +367,7 @@
   function layout() {
     const table = document.querySelector('.article-table');
     if (!table) return;
-    const MIN = 366; // 8 boutons en 3 groupes + note sur deux lignes
+    const MIN = 406; // 9 boutons en 4 groupes + note sur deux lignes
     const width = document.documentElement.clientWidth;
     table.style.marginRight = '';
     let space = width - table.getBoundingClientRect().right;
@@ -357,7 +375,7 @@
       table.style.marginRight = `${Math.ceil(MIN - space)}px`;
       space = width - table.getBoundingClientRect().right;
     }
-    document.documentElement.style.setProperty('--cmf-w', `${Math.max(340, Math.floor(space) - 22)}px`);
+    document.documentElement.style.setProperty('--cmf-w', `${Math.max(380, Math.floor(space) - 22)}px`);
   }
 
   const day = (t) => new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -827,12 +845,13 @@
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  const cardName = (f) => f.name || (f.product || '').replace(/\/$/, '').split('/').pop().replace(/-/g, ' ') || `Annonce ${f.id}`;
+
   // Cartes du vendeur : celles suivies chez lui (une par fiche), sinon la dernière consultée
   const MAX_BLOCKS = 6;
   function cardSuggestions(seller) {
     const recent = GM_getValue('recent', []);
     const names = new Map(recent.concat(favorites()).map((c) => [c.path, c.name]));
-    const slug = (path) => (path || '').replace(/\/$/, '').split('/').pop().replace(/-/g, ' ');
     const clean = (path) => (path || '').replace(/\/$/, '');
     // Les cartes seulement "non conforme" / "trop cher" passent en dernier
     const rejected = (f) => (statusesOf(f).every((k) => k === 'bad' || k === 'expensive') ? 1 : 0);
@@ -841,7 +860,7 @@
     const flagged = [];
     mine.forEach((f) => {
       const path = clean(f.product);
-      if (!flagged.some((c) => c.path === path)) flagged.push({ path, name: names.get(path) || f.name || slug(path), price: f.priceText || '' });
+      if (!flagged.some((c) => c.path === path)) flagged.push({ path, name: names.get(path) || cardName(f), price: f.priceText || '' });
     });
     const seen = recent.filter((r) => (r.sellers || []).includes(seller));
     const cards = flagged.concat(seen, recent, favorites()).filter((c) => c.name);
@@ -1282,6 +1301,93 @@
     box.append(details);
   }
 
+  // ---------- Annonces marquées d'un vendeur ----------
+  // La liste vient des flags enregistrés : elle ignore les filtres et la pagination du site
+  let showMarked = location.hash === '#cmf-marked';
+  const profileSeller = () => decodeURIComponent((location.pathname.match(/^\/[a-z]{2}\/[^/]+\/Users\/([^/]+)/) || [])[1] || '');
+  function sellerFlags(flags) {
+    const seller = profileSeller().toLowerCase();
+    const game = location.pathname.split('/')[2];
+    return flags.filter((f) => (f.seller || '').toLowerCase() === seller && (!f.product || f.product.startsWith(`/${game}/`)))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  function markedRow(f, names, row) {
+    const list = statusesOf(f);
+    const state = list.find((k) => SLOT[k] === 'state');
+    const priceKey = list.find((k) => SLOT[k] === 'price');
+    const data = row && readRow(row);
+    const changes = data ? diff(f, data) : [];
+    const name = names.get((f.product || '').replace(/\/$/, '')) || cardName(f);
+    const title = f.product ? el('a', { href: `/${langPrefix()}${f.product}`, target: '_blank', rel: 'noopener', textContent: name }) : el('span', { textContent: name });
+    const price = el('span', { className: 'cmf-mprice' }, f.priceText);
+    if (list.includes('firm')) price.prepend(el('span', { className: 'cmf-lock', title: STATUS.firm.label }, icon(STATUS.firm.icon)));
+    if (state && priceKey) price.dataset.cmfPrice = priceKey;
+    const chips = el('span', { className: 'cmf-chips' }, ...list.map((k) => {
+      const chip = el('span', { textContent: STATUS[k].short });
+      chip.style.background = STATUS[k].color;
+      chip.style.color = STATUS[k].ink;
+      return chip;
+    }));
+    const where = changes.length ? `⚠ ${shortDiff(f, data)}` : row ? 'sur cette page' : '';
+    const here = el('span', { className: changes.length ? 'cmf-where cmf-changed' : 'cmf-where', textContent: where, title: changes.join('\n') });
+    const remove = button('Retirer', () => { GM_deleteValue(FLAG + f.id); renderAll(); });
+    remove.title = 'Supprimer les marqueurs de cette annonce';
+    const line = el('div', { className: 'cmf-mrow' }, title, el('span', { textContent: f.cond }), price,
+      el('span', { textContent: f.comment || '' }), chips, el('span', { textContent: fmtDate(f.updatedAt) }), here, remove);
+    line.dataset.id = f.id;
+    line.dataset.status = state || list[0];
+    return line;
+  }
+
+  function renderMarked(flags) {
+    const bar = document.querySelector('.cmf-bar');
+    const p = pageType();
+    if (!bar || !p || p.type !== 'seller') return;
+    const mine = sellerFlags(flags);
+    if (!mine.length) showMarked = false;
+    let toggle = bar.querySelector('.cmf-only-btn');
+    if (!toggle) {
+      toggle = button('', () => { showMarked = !showMarked; renderAll(); }, 'cmf-only-btn');
+      bar.querySelector('.cmf-line').prepend(toggle);
+      bar.append(el('div', { className: 'cmf-marked' }));
+    }
+    const label = showMarked ? '✕ Revenir au listing complet' : mine.length ? `⚑ Mes annonces marquées (${mine.length})` : '⚑ Aucune annonce marquée';
+    if (toggle.textContent !== label) toggle.textContent = label;
+    toggle.disabled = !mine.length;
+    toggle.setAttribute('aria-pressed', showMarked);
+    document.documentElement.classList.toggle('cmf-only', showMarked);
+    const box = bar.querySelector('.cmf-marked');
+    const rows = new Map([...document.querySelectorAll('.article-row')].map((r) => [r.id.replace(/\D/g, ''), r]));
+    const sig = showMarked ? JSON.stringify(mine.map((f) => {
+      const data = rows.has(f.id) && readRow(rows.get(f.id));
+      return [f.id, f.updatedAt, data && [data.price, data.cond]];
+    })) : '';
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.replaceChildren();
+    if (!showMarked) return;
+    const names = new Map(GM_getValue('recent', []).concat(favorites()).map((c) => [c.path.replace(/\/$/, ''), c.name]));
+    box.append(...mine.map((f) => markedRow(f, names, rows.get(f.id))),
+      el('p', { textContent: 'Prix et état : ceux enregistrés au moment du marquage. La liste inclut les annonces masquées par les filtres, sur une autre page, ou vendues.' }));
+  }
+
+  // Page de profil du vendeur : accès direct à ses annonces marquées
+  function renderProfileLink(flags) {
+    if (!/^\/[a-z]{2}\/[^/]+\/Users\/[^/]+\/?$/.test(location.pathname)) return;
+    const main = document.querySelector('main');
+    if (!main) return;
+    const count = sellerFlags(flags).length;
+    let link = main.querySelector('.cmf-profile');
+    if (!count) { if (link) link.remove(); return; }
+    if (!link) {
+      link = el('a', { className: 'cmf-profile', href: `${location.pathname.replace(/\/$/, '')}/Offers/Singles#cmf-marked` });
+      main.prepend(link);
+    }
+    const label = `⚑ Voir mes annonces marquées chez ce vendeur (${count})`;
+    if (link.textContent !== label) link.textContent = label;
+  }
+
   function renderAll() {
     buildBar();
     const rows = [...document.querySelectorAll('.article-row')];
@@ -1292,9 +1398,11 @@
     renderHome();
     renderMessages();
     renderPhotos();
+    renderProfileLink(flags);
     if (document.readyState !== 'loading') renderProductExtras();
     // Pas d'alerte "absente" tant que le listing n'est pas chargé
     if (document.readyState !== 'loading') renderMissing(flags, visibleIds);
+    renderMarked(flags);
   }
 
   function init() {
