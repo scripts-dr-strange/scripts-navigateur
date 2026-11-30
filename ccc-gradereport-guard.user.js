@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live)
 // @namespace    https://www.cccgrading.com/
-// @version      0.3.9
+// @version      0.3.10
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : boutons colorés selon les règles, message court au-dessus du bouton à la première tentative sur un bouton rouge/orange (un second clic passe). Sans son.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.3.9';    // affichée dans la console (diagnostic)
+  const VERSION = '0.3.10';    // affichée dans la console (diagnostic)
   const CFG = { seuilValeur: 100 };
   const COL = { grey: '#4d4d4d', greyText: '#b3b3b3', green: '#188038', red: '#d93025', refus: '#7a0c0c', orange: '#f29900' };
 
@@ -237,9 +237,9 @@
       SIDES.forEach((s) => { if (!st.gr[s].dirs.length) msgs.push('Centrage obligatoire au ' + SIDE_FR[s] + '.'); });
       if (canvas) {   // carte entière : un tracé sur le recto OU le verso suffit
         if (sub.surface != null && sub.surface < 10 && !canvas.surface) msgs.push('Surface < 10 : aucun label, tracé (draw) ni ligne (line) sur le schéma.');
-        if (sub.corner != null && sub.corner < 10 && !canvas.corner) msgs.push('Coins < 10 : aucun tracé border sur un coin, ni label ◜, ni D.U.I en diagonale.');
+        if (sub.corner != null && sub.corner < 10 && !canvas.corner) msgs.push('Coins < 10 : aucun tracé border sur un coin, ni label ◜ près d’un coin, ni D.U.I en diagonale.');
         if (sub.side != null && sub.side < 10 && !canvas.side) msgs.push("Côtés < 10 : aucun tracé border le long d'un bord, ni label Silv. / D.U.I sur un bord.");
-        if (sub.corner === 10 && canvas.corner) msgs.push('Coins 10 : tracé border ou label (◜, D.U.I, Silv.) sur un coin : repositionner pour ne pas toucher le coin.');
+        if (sub.corner === 10 && canvas.corner) msgs.push('Coins 10 : tracé border ou label (◜ près d’un coin, D.U.I, Silv.) sur un coin : repositionner pour ne pas toucher le coin.');
         if (sub.side === 10 && canvas.side) msgs.push('Côtés 10 : tracé border ou label (Silv., D.U.I) sur un bord : repositionner pour ne pas toucher le bord.');
         if (sub.surface === 10 && canvas.drawOnCard) msgs.push('Surface 10 : tracé (draw) ou ligne (line) sur la carte.');
         msgs.push(...labelMsgs(sub.surface, canvas.labels));
@@ -528,7 +528,13 @@
             marks.dbg.push(dbg);
             if (l.kind === 'paren') return;
             if (l.kind !== 'edge') { marks.surface = true; return; }   // défaut de surface (ou texte libre)
-            if (l.base === '◜') note(true, false);
+            if (l.base === '◜') {                       // ◜ : près d'un coin = défaut de coin ; ailleurs = défaut de surface
+              if (ok) {
+                const h = labelHits(o, frame); dbg.hit = h;
+                if (h.corner) note(true, false);
+                else { l.kind = 'defect'; marks.surface = true; dbg.surface = true; }
+              } else note(true, false);                 // cadre illisible : comportement d'avant (coin)
+            }
             else if (l.base === 'D.U.I' && isDiagonal(o)) note(true, false);   // en diagonale : ne vise que les coins
             else if (l.base === 'D.U.I' || l.base === 'Silv.') {
               if (ok) { const h = labelHits(o, frame); dbg.hit = h; note(h.corner, h.side); } else { dbg.noFrame = true; marks.corner = true; marks.side = true; }
