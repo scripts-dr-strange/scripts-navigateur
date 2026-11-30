@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.17.0
+// @version      1.17.1
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -285,8 +285,8 @@
     .cmf-ghosts>p{margin:0 0 6px;font-weight:600;color:#8a1c14}
     .article-row.cmf-ghost>*:not(.cmf-side){opacity:.45;filter:grayscale(.4)}
     .article-row.cmf-ghost>.cmf-side .cmf-note{color:#8a1c14;font-weight:600}
-    .article-row>.cmf-side .cmf-new-pill{flex:0 0 auto;margin-left:6px;padding:2px 8px;border-radius:10px;background:#d6336c;color:#fff;font-size:11px;font-weight:700}
-    .article-row>.cmf-side .cmf-new-pill[hidden]{display:none}
+    .cmf-new-pill{display:inline-block;flex:0 0 auto;align-self:center;margin-right:4px;padding:0 5px;border-radius:8px;background:#d6336c;color:#fff;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap}
+    .cmf-new-pill+* a{white-space:nowrap}
     .cmf-sf{margin-top:6px;font-size:12px;color:#222}
     .cmf-sf button{padding:3px 9px;font-size:12px;border:1px solid #b58900;border-radius:4px;background:#fff6cf;color:#222;cursor:pointer}
     .cmf-sf button:disabled{opacity:.55;cursor:default}
@@ -375,8 +375,7 @@
       b.append(icon(st.icon));
       return b;
     });
-    const pill = el('span', { className: 'cmf-new-pill', textContent: '● Nouveau', title: 'Annonce apparue depuis ta dernière visite', hidden: true });
-    const side = el('div', { className: 'cmf-side' }, ...buttons, pill, el('div', { className: 'cmf-note' }));
+    const side = el('div', { className: 'cmf-side' }, ...buttons, el('div', { className: 'cmf-note' }));
     row.append(side);
     return side;
   }
@@ -385,8 +384,7 @@
   function layout() {
     const table = document.querySelector('.article-table');
     if (!table) return;
-    // 9 boutons en 4 groupes + note sur deux lignes, et la pastille "Nouveau" s'il y en a
-    const MIN = document.querySelector('.cmf-new-pill:not([hidden])') ? 520 : 406;
+    const MIN = 406; // 9 boutons en 4 groupes + note sur deux lignes
     const width = document.documentElement.clientWidth;
     table.style.marginRight = '';
     const ghosts = document.querySelector('.cmf-ghost-table');
@@ -396,7 +394,7 @@
       space = width - table.getBoundingClientRect().right;
     }
     if (ghosts) ghosts.style.marginRight = table.style.marginRight;
-    document.documentElement.style.setProperty('--cmf-w', `${Math.max(MIN - 26, Math.floor(space) - 22)}px`);
+    document.documentElement.style.setProperty('--cmf-w', `${Math.max(380, Math.floor(space) - 22)}px`);
   }
 
   const day = (t) => new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -424,6 +422,17 @@
     });
   }
 
+  // Pastille "Nouveau" à droite du drapeau du pays du vendeur
+  function markNew(row, fresh) {
+    row.querySelectorAll('.cmf-new-pill').forEach((n) => n.remove());
+    if (!fresh) return;
+    row.querySelectorAll('.seller-name').forEach((name) => {
+      const pill = el('span', { className: 'cmf-new-pill', textContent: 'Nouveau', title: 'Annonce apparue depuis ta dernière visite' });
+      const flag = name.querySelector(':scope > .icon');
+      if (flag) flag.after(pill); else name.prepend(pill);
+    });
+  }
+
   function renderRow(row, flags, visibleIds) {
     const data = readRow(row);
     if (!data) return;
@@ -448,7 +457,7 @@
       b.title = on ? `${STATUS[key].label} (cliquer pour retirer)` : STATUS[key].label;
     });
     markFirm(row, active.includes('firm'));
-    side.querySelector('.cmf-new-pill').hidden = !fresh;
+    markNew(row, fresh);
     const note = side.querySelector('.cmf-note');
     note.replaceChildren();
     note.className = 'cmf-note';
@@ -534,7 +543,7 @@
   // Copie inerte d'une ligne : sans nos ajouts, sans identifiants, formulaires ni scripts
   function inertRow(row) {
     const copy = row.cloneNode(true);
-    copy.querySelectorAll('.cmf-side,.cmf-lock,script,style,form,input,button,select,textarea,iframe,.actions-container').forEach((n) => n.remove());
+    copy.querySelectorAll('.cmf-side,.cmf-lock,.cmf-new-pill,script,style,form,input,button,select,textarea,iframe,.actions-container').forEach((n) => n.remove());
     [copy, ...copy.querySelectorAll('*')].forEach((n) => {
       [...n.attributes].forEach((a) => {
         if (/^on|^id$|^data-cmf|^data-bs-toggle$/i.test(a.name) || /^\s*javascript:/i.test(a.value)) n.removeAttribute(a.name);
