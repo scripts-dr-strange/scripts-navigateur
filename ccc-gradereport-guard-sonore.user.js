@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namespace    https://www.cccgrading.com/ccc-gradereport-guard-sonore
-// @version      0.6.11
+// @version      0.6.12
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : rien de coloré au départ ; à la première tentative sur un bouton en erreur il se colore, un message court s'affiche au-dessus et un son est demandé (un second clic passe).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.6.11';    // affichée dans la console (diagnostic)
+  const VERSION = '0.6.12';    // affichée dans la console (diagnostic)
   const CFG = { seuilValeur: 100 };
   const COL = { grey: '#4d4d4d', greyText: '#b3b3b3', green: '#188038', red: '#d93025', refus: '#7a0c0c', orange: '#f29900' };
 
@@ -413,6 +413,7 @@
   // Un tracé mixte (coin + côté) valide les deux. Un tracé loin du contour ne valide rien.
   const EDGE_TOL = 0.035;      // distance max au contour, en fraction de la largeur de la carte
   const CORNER_PX = 18;        // limite de la zone de coin (distance au coin, en unités de l'éditeur pour une carte de 534 de large)
+  const CORNER_NEAR_PX = 28;   // ◜ : « assez proche d'un coin » = zone de coin (18) + légère marge (10)
   const SIDE_MIN = 0.02;       // longueur minimale de tracé « côté » (évite un simple débordement)
   // Points (canvas) -> zones touchées : coin (zone arrondie + marge) et/ou côté (le long d'un bord), à la tolérance près.
   function zoneHits(pts, frame) {
@@ -480,6 +481,20 @@
     return { corner, side };
   }
   // Un label « touche » une zone si son rectangle englobant atteint la bande du contour (même tolérance que border)
+  // Label « près d'un coin » : une partie de son rectangle est à moins de CORNER_NEAR_PX des deux bords qui forment un coin
+  // (il n'a pas besoin de toucher le coin lui-même).
+  function labelNearCorner(o, frame) {
+    const W = frame.width * (frame.scaleX || 1), H = frame.height * (frame.scaleY || 1), c = CORNER_NEAR_PX * (W / 534.24);
+    const r = o.getBoundingRect(true, true);
+    for (let x = r.left; x <= r.left + r.width + 0.1; x += 2) {
+      for (let y = r.top; y <= r.top + r.height + 0.1; y += 2) {
+        const dx = Math.min(Math.abs(x - frame.left), Math.abs(x - (frame.left + W)));
+        const dy = Math.min(Math.abs(y - frame.top), Math.abs(y - (frame.top + H)));
+        if (dx <= c && dy <= c) return true;
+      }
+    }
+    return false;
+  }
   function labelHits(o, frame) {
     const r = o.getBoundingRect(true, true);
     const pts = [];
@@ -530,8 +545,8 @@
             if (l.kind !== 'edge') { marks.surface = true; return; }   // défaut de surface (ou texte libre)
             if (l.base === '◜') {                       // ◜ : près d'un coin = défaut de coin ; ailleurs = défaut de surface
               if (ok) {
-                const h = labelHits(o, frame); dbg.hit = h;
-                if (h.corner) note(true, false);
+                const near = labelNearCorner(o, frame); dbg.nearCorner = near;
+                if (near) note(true, false);
                 else { l.kind = 'defect'; marks.surface = true; dbg.surface = true; }
               } else note(true, false);                 // cadre illisible : comportement d'avant (coin)
             }
