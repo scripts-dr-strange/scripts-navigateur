@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.16.0
+// @version      1.17.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -281,9 +281,22 @@
     .cmf-zone-title h3{margin:0 6px 0 0;font-size:15px}
     .cmf-zone .cmf-grid p{margin:0;font-size:12px;color:#888}
     .cmf-card em.cmf-lost{background:#555}
-    .cmf-gone details{margin-top:6px;color:#8a1c14}
-    .cmf-gone summary{font-weight:600;cursor:pointer}
-    .cmf-gone div{padding:1px 0 1px 14px;color:#222}
+    .cmf-ghosts{margin-top:44px;padding-top:12px;border-top:2px dashed #b5b5b5}
+    .cmf-ghosts>p{margin:0 0 6px;font-weight:600;color:#8a1c14}
+    .article-row.cmf-ghost>*:not(.cmf-side){opacity:.45;filter:grayscale(.4)}
+    .article-row.cmf-ghost>.cmf-side .cmf-note{color:#8a1c14;font-weight:600}
+    .article-row>.cmf-side .cmf-new-pill{flex:0 0 auto;margin-left:6px;padding:2px 8px;border-radius:10px;background:#d6336c;color:#fff;font-size:11px;font-weight:700}
+    .article-row>.cmf-side .cmf-new-pill[hidden]{display:none}
+    .cmf-sf{margin-top:6px;font-size:12px;color:#222}
+    .cmf-sf button{padding:3px 9px;font-size:12px;border:1px solid #b58900;border-radius:4px;background:#fff6cf;color:#222;cursor:pointer}
+    .cmf-sf button:disabled{opacity:.55;cursor:default}
+    .cmf-sf-body{max-height:260px;overflow:auto;margin-top:6px}
+    .cmf-sf-body p{margin:0 0 4px}
+    .cmf-sf-item{display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px solid #d5dfeb}
+    .cmf-sf-item img{width:28px;height:39px;object-fit:contain}
+    .cmf-sf-item a{font-weight:600}
+    .cmf-sf-item span{flex:1}
+    main>.cmf-sf{margin:8px 0}
     .cmf-over{outline:2px solid #0d5fb3;outline-offset:1px}
     .cmf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
     .cmf-card{position:relative;border:1px solid #ccd5e0;border-radius:6px;background:#fff}
@@ -295,7 +308,11 @@
     .cmf-card{cursor:grab}
     .cmf-card em.cmf-new{align-self:flex-start;margin-top:4px;padding:1px 8px;border-radius:10px;background:#d93025;color:#fff;font-size:11px;font-style:normal;font-weight:600}
     .cmf-card .cmf-remove{position:absolute;top:3px;right:5px;padding:0 4px;border:0;background:none;color:#999;cursor:pointer}
-    .cmf-msg{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;flex:none;max-width:none;max-height:45vh;overflow:auto;padding:6px 8px;background:#eef4fb;border:1px solid #9bb0c9;border-radius:6px;font-size:12px}
+    .cmf-msg{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;flex:none;max-width:none;overflow:auto;padding:6px 8px;background:#eef4fb;border:1px solid #9bb0c9;border-radius:6px;font-size:12px}
+    .cmf-msg-cards{width:100%;max-height:28vh}
+    .cmf-msg-replies{max-height:20vh}
+    .cmf-msg-cards .cmf-sf{margin-top:0}
+    .cmf-msg button.cmf-photos{align-self:flex-start;flex:0 0 auto;background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
     .cmf-blocks,.cmf-replies,.cmf-block{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
     .cmf-block{padding:3px 6px;border:2px solid #c3d0e0;border-radius:6px;background:#fff}
     .cmf-block.cmf-active{border-color:#0d5fb3;background:#d7e8fb}
@@ -358,7 +375,8 @@
       b.append(icon(st.icon));
       return b;
     });
-    const side = el('div', { className: 'cmf-side' }, ...buttons, el('div', { className: 'cmf-note' }));
+    const pill = el('span', { className: 'cmf-new-pill', textContent: '● Nouveau', title: 'Annonce apparue depuis ta dernière visite', hidden: true });
+    const side = el('div', { className: 'cmf-side' }, ...buttons, pill, el('div', { className: 'cmf-note' }));
     row.append(side);
     return side;
   }
@@ -367,15 +385,18 @@
   function layout() {
     const table = document.querySelector('.article-table');
     if (!table) return;
-    const MIN = 406; // 9 boutons en 4 groupes + note sur deux lignes
+    // 9 boutons en 4 groupes + note sur deux lignes, et la pastille "Nouveau" s'il y en a
+    const MIN = document.querySelector('.cmf-new-pill:not([hidden])') ? 520 : 406;
     const width = document.documentElement.clientWidth;
     table.style.marginRight = '';
+    const ghosts = document.querySelector('.cmf-ghost-table');
     let space = width - table.getBoundingClientRect().right;
     if (space < MIN) {
       table.style.marginRight = `${Math.ceil(MIN - space)}px`;
       space = width - table.getBoundingClientRect().right;
     }
-    document.documentElement.style.setProperty('--cmf-w', `${Math.max(380, Math.floor(space) - 22)}px`);
+    if (ghosts) ghosts.style.marginRight = table.style.marginRight;
+    document.documentElement.style.setProperty('--cmf-w', `${Math.max(MIN - 26, Math.floor(space) - 22)}px`);
   }
 
   const day = (t) => new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -410,7 +431,8 @@
     const flag = getFlag(data.id);
     const changes = flag ? diff(flag, data) : [];
     const old = flag ? null : findPredecessor(data, flags, visibleIds);
-    const sig = JSON.stringify([flag && [statusesOf(flag), flag.updatedAt], changes, data.price, data.cond, old && old.id]);
+    const fresh = isNewOffer(data.id);
+    const sig = JSON.stringify([fresh, flag && [statusesOf(flag), flag.updatedAt], changes, data.price, data.cond, old && old.id]);
     if (side.dataset.sig === sig) return;
     side.dataset.sig = sig;
     delete row.dataset.cmf;
@@ -426,6 +448,7 @@
       b.title = on ? `${STATUS[key].label} (cliquer pour retirer)` : STATUS[key].label;
     });
     markFirm(row, active.includes('firm'));
+    side.querySelector('.cmf-new-pill').hidden = !fresh;
     const note = side.querySelector('.cmf-note');
     note.replaceChildren();
     note.className = 'cmf-note';
@@ -485,7 +508,7 @@
   }
 
   // Les numéros d'annonce sont croissants : une offre au-dessus du repère est considérée comme nouvelle
-  const offerIds = (root) => [...root.querySelectorAll('.article-row')]
+  const offerIds = (root) => [...root.querySelectorAll('.article-row:not(.cmf-ghost)')]
     .map((r) => Number((r.id.match(/^(?:articleRow|stockRow)(\d+)$/) || [])[1])).filter(Boolean);
   const maxOf = (...values) => Math.max(0, ...values.filter(Number.isFinite));
 
@@ -508,8 +531,22 @@
   // Instantané des offres d'une favorite, comparable uniquement avec les mêmes filtres
   const SNAP = 'snap:';
   const filterSig = (url) => [...url.searchParams].filter(([k]) => k !== 'site').map(([k, v]) => `${k}=${v}`).sort().join('&');
-  const offerMap = (root) => Object.fromEntries([...root.querySelectorAll('.article-row')].map(readRow).filter(Boolean)
-    .map((d) => [d.id, { seller: d.seller, cond: d.cond, price: d.price, priceText: d.priceText, comment: d.comment }]));
+  // Copie inerte d'une ligne : sans nos ajouts, sans identifiants, formulaires ni scripts
+  function inertRow(row) {
+    const copy = row.cloneNode(true);
+    copy.querySelectorAll('.cmf-side,.cmf-lock,script,style,form,input,button,select,textarea,iframe,.actions-container').forEach((n) => n.remove());
+    [copy, ...copy.querySelectorAll('*')].forEach((n) => {
+      [...n.attributes].forEach((a) => {
+        if (/^on|^id$|^data-cmf|^data-bs-toggle$/i.test(a.name) || /^\s*javascript:/i.test(a.value)) n.removeAttribute(a.name);
+      });
+    });
+    return copy;
+  }
+
+  const offerMap = (root) => Object.fromEntries([...root.querySelectorAll('.article-row:not(.cmf-ghost)')].map((row) => {
+    const d = readRow(row);
+    return d && [d.id, { seller: d.seller, cond: d.cond, price: d.price, priceText: d.priceText, comment: d.comment, html: inertRow(row).outerHTML }];
+  }).filter(Boolean));
   const isCapped = (root) => {
     const b = root.querySelector('#loadMoreButton');
     return !!b && !b.classList.contains('d-none') && b.style.display !== 'none';
@@ -531,56 +568,80 @@
       [Number(s.lang) ? String(s.lang) : '', String(FALLBACK_LANG), ''].includes(q.get('language') || '');
   }
 
-  let visitDone = false;
+  // Ce qui a changé depuis la dernière visite : affiché pendant cette visite seulement
+  let visit = null; // { prevMax, gone, since }
   function trackVisit(card) {
     const key = SNAP + card.path;
     const sig = filterSig(new URL(location.href));
     const offers = offerMap(document);
     const snap = GM_getValue(key, null);
     const now = Date.now();
-    if (visitDone) {
+    if (visit) {
       // "Show more results" : les offres ajoutées complètent l'instantané
       if (snap && snap.sig === sig && Object.keys(offers).some((id) => !snap.offers[id])) {
         GM_setValue(key, Object.assign({}, snap, { offers: Object.assign({}, snap.offers, offers) }));
       }
       return;
     }
-    visitDone = true;
-    if (snap && snap.sig === sig) {
-      let gone = goneSince(snap, offers, isCapped(document));
-      let since = snap.at;
-      // Rechargement dans les 10 minutes : on garde la liste affichée juste avant
-      if (now - snap.at < 10 * 60e3 && snap.gone && snap.gone.length) {
-        gone = snap.gone.filter((o) => !offers[o.id] && !gone.some((g) => g.id === o.id)).concat(gone);
-        since = snap.since;
-      }
-      GM_setValue(key, { sig, at: now, offers, gone, since });
-      patchFav(card.path, { goneCount: 0 });
-    } else if (!snap || isDefaultArrival()) { // nouveaux filtres par défaut : nouveau point de départ
-      GM_setValue(key, { sig, at: now, offers, gone: [], since: now });
+    const fav = GM_getValue(FAV + card.path, null);
+    visit = { path: card.path, prevMax: (fav && fav.seenMaxId) || 0, gone: [], since: 0 };
+    const same = snap && snap.sig === sig;
+    if (same) {
+      visit.gone = goneSince(snap, offers, isCapped(document));
+      visit.since = snap.at;
+    }
+    if (same || !snap || isDefaultArrival()) { // nouveaux filtres par défaut : nouveau point de départ
+      GM_setValue(key, { sig, at: now, offers });
       patchFav(card.path, { goneCount: 0 });
     }
   }
 
+  const isNewOffer = (id) => !!visit && visit.prevMax > 0 && Number(id) > visit.prevMax;
+
+  // Reconstitue une ligne disparue ; à défaut de copie (ancien instantané), à partir d'une ligne affichée
+  function ghostRow(o) {
+    let row = null;
+    if (o.html) {
+      const parsed = new DOMParser().parseFromString(`<div>${o.html}</div>`, 'text/html').querySelector('.article-row');
+      if (parsed) row = inertRow(document.importNode(parsed, true));
+    }
+    if (!row) {
+      const model = document.querySelector('.article-row:not(.cmf-ghost)');
+      if (model) {
+        row = inertRow(model);
+        const write = (selector, value) => row.querySelectorAll(selector).forEach((n) => { n.textContent = value; });
+        write('.seller-name a', o.seller);
+        write('.article-condition', o.cond);
+        write('.price-container span.color-primary.text-nowrap', o.priceText);
+        write('.product-comments .text-truncate', o.comment);
+        row.querySelectorAll('.article-condition').forEach((n) => { n.className = `article-condition condition-${(o.cond || '').toLowerCase()}`; });
+        row.querySelectorAll('.seller-name a').forEach((n) => n.removeAttribute('href'));
+      } else {
+        row = el('div', { className: 'row g-0 article-row', textContent: [o.seller, o.cond, o.priceText, o.comment].filter(Boolean).join(' - ') });
+      }
+    }
+    row.classList.add('cmf-ghost');
+    const flag = getFlag(o.id);
+    row.append(el('div', { className: 'cmf-side' }, el('div', { className: 'cmf-note', textContent: `Disparue${flag ? ` - ⚑ ${labelOf(flag)}` : ''}` })));
+    return row;
+  }
+
+  // Répliques en transparence des annonces disparues, sous le listing
   function renderGone(card) {
-    const bar = document.querySelector('.cmf-bar');
-    if (!bar) return;
-    let box = bar.querySelector('.cmf-gone');
-    const snap = card && GM_getValue(FAV + card.path, null) ? GM_getValue(SNAP + card.path, null) : null;
-    const visible = offerMap(document);
-    const gone = snap && snap.sig === filterSig(new URL(location.href)) ? (snap.gone || []).filter((o) => !visible[o.id]) : [];
-    const sig = JSON.stringify([gone.map((o) => o.id), snap && snap.since, gone.map((o) => getFlag(o.id))]);
+    const table = document.querySelector('.article-table:not(.cmf-ghost-table)');
+    if (!table) return;
+    let box = document.querySelector('.cmf-ghosts');
+    const visible = new Set(offerIds(document).map(String));
+    const gone = visit && visit.path === card.path && GM_getValue(FAV + card.path, null) ? visit.gone.filter((o) => !visible.has(o.id)) : [];
+    if (!gone.length) { if (box) box.remove(); return; }
+    const sig = JSON.stringify([gone.map((o) => o.id), gone.map((o) => getFlag(o.id))]);
     if (box && box.dataset.sig === sig) return;
-    if (!box) { box = el('div', { className: 'cmf-gone' }); bar.append(box); }
+    if (!box) { box = el('div', { className: 'cmf-ghosts' }); table.parentElement.append(box); }
     box.dataset.sig = sig;
-    box.replaceChildren();
-    if (!gone.length) return;
-    const details = el('details', { open: true }, el('summary', { textContent: `${gone.length} annonce(s) disparue(s) depuis ta dernière visite (${fmtDate(snap.since)}) : vendues, retirées ou sorties des filtres` }));
-    gone.forEach((o) => {
-      const flag = getFlag(o.id);
-      details.append(el('div', {}, [o.seller, o.cond, o.priceText, o.comment, flag && `⚑ ${labelOf(flag)}`].filter(Boolean).join(' - ')));
-    });
-    box.append(details);
+    box.replaceChildren(
+      el('p', { textContent: `${gone.length} annonce(s) disparue(s) depuis ta dernière visite (${fmtDate(visit.since)}) : vendues, retirées ou sorties des filtres` }),
+      el('div', { className: 'table article-table table-striped cmf-ghost-table' },
+        el('div', { className: 'table-body' }, ...gone.slice().sort((a, b) => a.price - b.price).map(ghostRow))));
   }
 
   function renderProductExtras() {
@@ -608,7 +669,7 @@
       }
     }
     // Historique des cartes consultées : sert à préremplir les messages
-    const sellers = [...new Set([...document.querySelectorAll('.article-row .seller-name a')].map(text))];
+    const sellers = [...new Set([...document.querySelectorAll('.article-row:not(.cmf-ghost) .seller-name a')].map(text))];
     const recent = GM_getValue('recent', []);
     const entry = { path: card.path, name: card.name, sellers };
     if (JSON.stringify(recent[0]) !== JSON.stringify(entry)) {
@@ -888,7 +949,7 @@
     area.value = message;
     area.dataset.cmfLast = area.value;
     area.dispatchEvent(new Event('input', { bubbles: true }));
-    area.style.height = `${Math.min(area.scrollHeight + 4, window.innerHeight * 0.45)}px`;
+    area.style.height = `${Math.min(area.scrollHeight + 4, window.innerHeight * 0.4)}px`;
     area.focus();
     const hole = area.value.indexOf('___');
     if (hole >= 0) area.setSelectionRange(hole, hole + 3);
@@ -930,9 +991,9 @@
     document.body.append(modal);
   }
 
-  // La barre occupe toute la largeur de l'écran, quel que soit le conteneur du site
+  // La barre des réponses occupe toute la largeur de l'écran, quel que soit le conteneur du site
   function widenMessages() {
-    const bar = document.querySelector('.cmf-msg');
+    const bar = document.querySelector('.cmf-msg-replies');
     if (!bar) return;
     const width = `${document.documentElement.clientWidth - 16}px`;
     const left = bar.getBoundingClientRect().left - (parseFloat(bar.style.marginLeft) || 0);
@@ -941,6 +1002,7 @@
     if (bar.style.marginLeft !== margin) bar.style.marginLeft = margin;
   }
 
+  let addCard = null; // ajoute un bloc carte dans la messagerie
   function renderMessages() {
     const area = document.querySelector('textarea[name="textMessage"]');
     if (!area || !area.form) return;
@@ -1027,8 +1089,15 @@
     }));
     fill();
     const replies = el('div', { className: 'cmf-replies' }, buttons, button('✎ Modifier / ajouter', () => openEditor(fill), 'cmf-primary'));
-    area.form.before(el('div', { className: 'cmf-msg' }, line, replies, cards));
+    area.form.before(el('div', { className: 'cmf-msg cmf-msg-cards' }, line, cards));
+    area.form.after(el('div', { className: 'cmf-msg cmf-msg-replies' }, replies));
     widenMessages();
+    addCard = (name, path) => {
+      if (path) suggestions.paths.set(name, path);
+      const empty = blocks.find((x) => !x.card.value.trim());
+      if (empty) { empty.node.remove(); blocks.splice(blocks.indexOf(empty), 1); }
+      select(addBlock(name));
+    };
   }
 
   // ---------- Photos reçues dans une conversation ----------
@@ -1181,14 +1250,14 @@
   }
 
   function renderPhotos() {
-    const bar = document.querySelector('.cmf-msg .cmf-replies');
+    const bar = document.querySelector('.cmf-msg-cards');
     if (!bar) return;
     const count = receivedPhotos().length;
     let b = bar.querySelector('.cmf-photos');
     if (!count) { if (b) b.remove(); return; }
     if (!b) {
-      b = button('', openGallery, 'cmf-photos cmf-primary');
-      bar.append(b);
+      b = button('', openGallery, 'cmf-photos');
+      bar.prepend(b); // au-dessus des blocs carte
     }
     const label = `📷 Voir les ${count} photo(s) reçue(s)`;
     if (b.textContent !== label) b.textContent = label;
@@ -1388,9 +1457,148 @@
     if (link.textContent !== label) link.textContent = label;
   }
 
+  // ---------- Cartes favorites proposées par un vendeur ----------
+  // Recherche par nom dans les annonces du vendeur, une carte à la fois, uniquement sur demande
+  const SELLER_FAV = 'sellerfav:';
+  const SELLER_CACHE = 3600e3;
+  const search = { open: false, running: false, status: '' };
+  const gameHere = () => location.pathname.split('/')[2] || '';
+  const baseName = (name) => name.replace(/\s*[([].*$/, '').trim() || name;
+
+  // Langue et état minimum : ceux avec lesquels la favorite a été vue, sinon les réglages
+  function favFilters(f) {
+    const snap = GM_getValue(SNAP + f.path, null);
+    const s = settings();
+    const q = new URLSearchParams(snap ? snap.sig : `language=${s.lang}&minCondition=${s.cond}`);
+    return { lang: Number(q.get('language')) || 0, cond: Number(q.get('minCondition')) || 0 };
+  }
+
+  function sellerUrl(seller, game, query) {
+    const url = new URL(`/${langPrefix()}/${game}/Users/${encodeURIComponent(seller)}/Offers/Singles`, location.origin);
+    url.searchParams.set('name', query.name);
+    if (query.lang) url.searchParams.set('idLanguages', query.lang);
+    if (query.cond && query.cond < 7) url.searchParams.set('condition', query.cond);
+    return url;
+  }
+
+  async function fetchSellerPage(url) {
+    const res = await fetch(url.href, { credentials: 'same-origin' });
+    if (res.status === 403 || res.status === 429) throw Object.assign(new Error('bloqué'), { blocked: true });
+    if (!res.ok) throw new Error(`erreur ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    if (!doc.querySelector('.article-table, input[name="userInventoryFilterMode"]')) throw Object.assign(new Error('bloqué'), { blocked: true });
+    return doc;
+  }
+
+  const sellerOffers = (doc) => [...doc.querySelectorAll('.article-row')].map((row) => {
+    const a = row.querySelector('a[href*="/Products/Singles/"]');
+    if (!a) return null;
+    const d = readRow(row) || {};
+    return { path: stripLang(new URL(a.getAttribute('href'), location.origin).pathname).replace(/\/$/, ''), cond: d.cond, priceText: d.priceText, comment: d.comment };
+  }).filter(Boolean);
+
+  async function searchSeller(seller, game) {
+    if (search.running) return;
+    const list = favorites().filter((f) => f.game === game);
+    if (!list.length) return;
+    if (Date.now() - GM_getValue('checkLock', 0) < 20000) { search.status = 'Une vérification est déjà en cours, réessaie dans un instant.'; renderAll(); return; }
+    const key = `${SELLER_FAV}${game}:${seller.toLowerCase()}`;
+    // Une requête par nom et par filtres : plusieurs versions d'une même carte sont couvertes d'un coup
+    const queries = new Map();
+    list.forEach((f) => {
+      const q = Object.assign({ name: baseName(f.name) }, favFilters(f));
+      const id = JSON.stringify(q);
+      if (!queries.has(id)) queries.set(id, Object.assign(q, { favs: [] }));
+      queries.get(id).favs.push(f);
+    });
+    const result = { at: Date.now(), total: list.length, found: [], unsure: [], complete: false };
+    search.running = true;
+    let i = 0;
+    try {
+      for (const query of queries.values()) {
+        GM_setValue('checkLock', Date.now());
+        search.status = `Recherche ${i + 1} / ${queries.size} : ${query.name}...`;
+        renderAll();
+        if (i++) await pause(3000 + Math.random() * 3000); // rythme volontairement lent
+        try {
+          const url = sellerUrl(seller, game, query);
+          const doc = await fetchSellerPage(url);
+          const offers = sellerOffers(doc);
+          const more = /(?:Page|Seite)\s*1\s*\S+\s*([2-9]|\d{2,})/i.test(text(doc.querySelector('.pagination')));
+          query.favs.forEach((f) => {
+            const mine = offers.filter((o) => o.path === f.path.replace(/\/$/, ''));
+            if (mine.length) result.found.push({ path: f.path, name: f.name, img: f.img, url: url.pathname + url.search, offers: mine.slice(0, 8) });
+            else if (more) result.unsure.push({ name: f.name, url: url.pathname + url.search });
+          });
+        } catch (e) {
+          if (e.blocked) throw e;
+          query.favs.forEach((f) => result.unsure.push({ name: f.name, url: sellerUrl(seller, game, query).pathname }));
+        }
+        GM_setValue(key, result);
+      }
+      result.complete = true;
+      GM_setValue(key, result);
+      search.status = '';
+    } catch (e) {
+      search.status = 'Cardmarket a bloqué la recherche : recharge la page, puis réessaie plus tard.';
+    }
+    search.running = false;
+    GM_setValue('checkLock', 0);
+    renderAll();
+  }
+
+  function renderSellerSearch() {
+    const messages = document.querySelector('.cmf-msg-cards');
+    const onSeller = /^\/[a-z]{2}\/[^/]+\/Users\/[^/]+(\/Offers\/Singles.*)?\/?$/.test(location.pathname);
+    const seller = messages ? sellerFromPage() : onSeller ? profileSeller() : '';
+    const host = messages || (onSeller && (document.querySelector('.cmf-bar') || document.querySelector('main')));
+    if (!seller || !host) return;
+    const game = gameHere();
+    const count = favorites().filter((f) => f.game === game).length;
+    const result = GM_getValue(`${SELLER_FAV}${game}:${seller.toLowerCase()}`, null);
+    let box = host.querySelector('.cmf-sf');
+    const sig = JSON.stringify([count, search, result, !!addCard]);
+    if (box && box.dataset.sig === sig) return;
+    if (!box) {
+      box = el('div', { className: 'cmf-sf' });
+      if (messages || host.classList.contains('cmf-bar')) host.append(box); else host.prepend(box);
+    }
+    box.dataset.sig = sig;
+    const toggle = button(search.open ? '✕ Fermer les favorites' : `★ Quelles favorites a ce vendeur ? (${count} à chercher)`, () => {
+      search.open = !search.open;
+      if (search.open && (!result || !result.complete || Date.now() - result.at > SELLER_CACHE)) searchSeller(seller, game);
+      renderAll();
+    }, 'cmf-sf-btn');
+    toggle.disabled = !count;
+    if (!count) toggle.title = 'Aucune carte favorite pour ce jeu';
+    box.replaceChildren(toggle);
+    if (!search.open) return;
+    const body = el('div', { className: 'cmf-sf-body' });
+    if (search.status) body.append(el('p', { textContent: search.status }));
+    if (result) {
+      const again = button('↻ Relancer', () => searchSeller(seller, game));
+      again.disabled = search.running;
+      body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again));
+      result.found.forEach((c) => {
+        const thumb = el('img', { alt: '' });
+        if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(c.img)) thumb.src = c.img;
+        const link = el('a', { href: c.url, target: '_blank', rel: 'noopener', textContent: c.name, title: 'Voir chez ce vendeur (nouvel onglet)' });
+        const offers = el('span', { textContent: c.offers.map((o) => [o.cond, o.priceText, o.comment].filter(Boolean).join(' ')).join('  |  ') });
+        const item = el('div', { className: 'cmf-sf-item' }, thumb, link, offers);
+        if (messages && addCard) item.append(button('+ Carte', () => addCard(c.name, c.path)));
+        body.append(item);
+      });
+      if (result.unsure.length) {
+        body.append(el('p', {}, 'À vérifier à la main : ', ...result.unsure.map((c) => el('a', { href: c.url, target: '_blank', rel: 'noopener', textContent: `${c.name} ` }))));
+      }
+    }
+    box.append(body);
+  }
+
   function renderAll() {
     buildBar();
-    const rows = [...document.querySelectorAll('.article-row')];
+    if (document.readyState !== 'loading') renderProductExtras();
+    const rows = [...document.querySelectorAll('.article-row:not(.cmf-ghost)')];
     const visibleIds = new Set(rows.map((r) => r.id.replace(/\D/g, '')));
     const flags = allFlags();
     rows.forEach((r) => renderRow(r, flags, visibleIds));
@@ -1399,7 +1607,7 @@
     renderMessages();
     renderPhotos();
     renderProfileLink(flags);
-    if (document.readyState !== 'loading') renderProductExtras();
+    renderSellerSearch();
     // Pas d'alerte "absente" tant que le listing n'est pas chargé
     if (document.readyState !== 'loading') renderMissing(flags, visibleIds);
     renderMarked(flags);
