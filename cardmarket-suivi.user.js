@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.13.0
+// @version      1.14.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -33,7 +33,7 @@
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 15h8 M9 9h.01 M15 9h.01' }, // visage neutre
     bad: { label: 'État non conforme', short: 'Non conf.', color: '#d93025', row: '#f5aea8', ink: '#fff',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 16.5s1.5-2.5 4-2.5s4 2.5 4 2.5 M9 9h.01 M15 9h.01' }, // sourire inversé
-    firm: { label: 'Non négociable', short: 'Non négo.', color: '#ffe500', row: '#fff67a', ink: '#222', gap: true,
+    firm: { label: 'Non négociable', short: 'Non négo.', color: '#8b5a2b', row: '#dbc0a4', ink: '#fff', gap: true,
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
       icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
@@ -225,6 +225,8 @@
     .article-row[data-cmf=changed]{background-color:#ffd3a1!important;box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf=suspect]{box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf] div:not(.cmf-side):not(.cmf-note){background-color:transparent!important}
+    .cmf-lock{display:inline-flex;vertical-align:middle;margin-right:4px;color:${STATUS.firm.color}}
+    .cmf-lock svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
     ${['offer', 'firm', 'expensive'].map((k) => [k, STATUS[k]]).concat([['changed', { row: '#ffd3a1', color: '#f57c00' }]])
       .map(([k, st]) => `.article-row[data-cmf][data-cmf-price=${k}] div.col-offer.col-offer{background-color:${st.row}!important;box-shadow:inset 0 0 0 2px ${st.color}}`).join('\n    ')}
     .article-row{position:relative}
@@ -373,6 +375,16 @@
       ((f.comment && f.comment === data.comment) || (f.price === data.price && f.cond === data.cond))) || null;
   }
 
+  // Petit cadenas devant le prix d'une offre non négociable
+  function markFirm(row, firm) {
+    row.querySelectorAll('.cmf-lock').forEach((n) => n.remove());
+    if (!firm) return;
+    row.querySelectorAll('.col-offer .price-container span.color-primary.text-nowrap, .mobile-offer-container span.color-primary.text-nowrap').forEach((price) => {
+      const lock = el('span', { className: 'cmf-lock', title: STATUS.firm.label }, icon(STATUS.firm.icon));
+      price.prepend(lock); // dans le montant : reste sur la même ligne quelle que soit la mise en page
+    });
+  }
+
   function renderRow(row, flags, visibleIds) {
     const data = readRow(row);
     if (!data) return;
@@ -395,6 +407,7 @@
       b.style.color = on ? STATUS[key].ink : '';
       b.title = on ? `${STATUS[key].label} (cliquer pour retirer)` : STATUS[key].label;
     });
+    markFirm(row, active.includes('firm'));
     const note = side.querySelector('.cmf-note');
     note.replaceChildren();
     note.className = 'cmf-note';
