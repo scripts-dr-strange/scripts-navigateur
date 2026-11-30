@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.17.1
+// @version      1.18.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -1467,7 +1467,7 @@
   }
 
   // ---------- Cartes favorites proposées par un vendeur ----------
-  // Recherche par nom dans les annonces du vendeur, une carte à la fois, uniquement sur demande
+  // Uniquement sur demande, en un minimum de requêtes : catalogue entier s'il est petit, sinon recherche par mot commun
   const SELLER_FAV = 'sellerfav:';
   const SELLER_CACHE = 3600e3;
   const search = { open: false, running: false, status: '' };
@@ -1484,9 +1484,10 @@
 
   function sellerUrl(seller, game, query) {
     const url = new URL(`/${langPrefix()}/${game}/Users/${encodeURIComponent(seller)}/Offers/Singles`, location.origin);
-    url.searchParams.set('name', query.name);
-    if (query.lang) url.searchParams.set('idLanguages', query.lang);
-    if (query.cond && query.cond < 7) url.searchParams.set('condition', query.cond);
+    if (query.name) url.searchParams.set('name', query.name);
+    if (query.lang) url.searchParams.set('idLanguages', query.lang); // plusieurs langues : "2,7"
+    if (query.cond) url.searchParams.set('condition', query.cond);
+    if (query.page > 1) url.searchParams.set('site', query.page);
     return url;
   }
 
@@ -1503,8 +1504,38 @@
     const a = row.querySelector('a[href*="/Products/Singles/"]');
     if (!a) return null;
     const d = readRow(row) || {};
-    return { path: stripLang(new URL(a.getAttribute('href'), location.origin).pathname).replace(/\/$/, ''), cond: d.cond, priceText: d.priceText, comment: d.comment };
+    const flag = row.querySelector('.product-attributes > span.icon');
+    const language = flag ? flag.getAttribute('title') || flag.getAttribute('data-bs-original-title') || flag.getAttribute('aria-label') || '' : '';
+    return { id: d.id, path: stripLang(new URL(a.getAttribute('href'), location.origin).pathname).replace(/\/$/, ''), cond: d.cond, priceText: d.priceText, comment: d.comment, language };
   }).filter(Boolean);
+
+  // "1716 Hits Page 1 of 86" : le dernier nombre est le total de pages, quelle que soit la langue
+  function pageCount(doc, rows) {
+    const m = text(doc.querySelector('.pagination')).match(/(\d+)\s*$/);
+    if (m) return Number(m[1]) || 1;
+    return rows < 20 ? 1 : Infinity;
+  }
+
+  // Un même mot (ex. "Charizard") commun à plusieurs favorites : une seule recherche pour toutes
+  const COMMON = new Set(['team', 'dark', 'light', 'mega', 'vmax', 'vstar', 'delta', 'species', 'star', 'prime', 'break', 'promo']);
+  const keywords = (name) => baseName(name).split(/[\s&]+/).filter((w) => w.length >= 4 && !COMMON.has(w.toLowerCase()));
+  function planQueries(list) {
+    let left = list.slice();
+    const plan = [];
+    for (;;) {
+      const words = new Map();
+      left.forEach((f) => new Set(keywords(f.name).map((w) => w.toLowerCase())).forEach((w) => words.set(w, (words.get(w) || []).concat(f))));
+      const best = [...words].filter(([, favs]) => new Set(favs.map((f) => baseName(f.name))).size > 1).sort((a, b) => b[1].length - a[1].length)[0];
+      if (!best) break;
+      plan.push({ name: keywords(best[1][0].name).find((w) => w.toLowerCase() === best[0]), favs: best[1] });
+      left = left.filter((f) => !best[1].includes(f));
+    }
+    return plan.concat(byName(left));
+  }
+  const byName = (list) => [...new Set(list.map((f) => baseName(f.name)))].map((name) => ({ name, favs: list.filter((f) => baseName(f.name) === name) }));
+
+  const RANK = { MT: 1, NM: 2, EX: 3, GD: 4, LP: 5, PL: 6, PO: 7 };
+  const MAX_PAGES = 5;
 
   async function searchSeller(seller, game) {
     if (search.running) return;
@@ -1512,45 +1543,78 @@
     if (!list.length) return;
     if (Date.now() - GM_getValue('checkLock', 0) < 20000) { search.status = 'Une vérification est déjà en cours, réessaie dans un instant.'; renderAll(); return; }
     const key = `${SELLER_FAV}${game}:${seller.toLowerCase()}`;
-    // Une requête par nom et par filtres : plusieurs versions d'une même carte sont couvertes d'un coup
-    const queries = new Map();
-    list.forEach((f) => {
-      const q = Object.assign({ name: baseName(f.name) }, favFilters(f));
-      const id = JSON.stringify(q);
-      if (!queries.has(id)) queries.set(id, Object.assign(q, { favs: [] }));
-      queries.get(id).favs.push(f);
+    // Toutes les langues suivies et l'état le moins exigeant dans la même requête
+    const wanted = new Map(list.map((f) => [f.path, favFilters(f)]));
+    const all = [...wanted.values()];
+    const langs = all.some((w) => !w.lang) ? '' : [...new Set(all.map((w) => w.lang))].sort((a, b) => a - b).join(',');
+    const cond = all.some((w) => !w.cond || w.cond >= 7) ? 0 : Math.max(...all.map((w) => w.cond));
+    const urlFor = (name, page) => sellerUrl(seller, game, { name, lang: langs, cond, page });
+    const result = { at: Date.now(), total: list.length, found: [], unsure: [], complete: false, requests: 0 };
+    const seen = new Set();
+
+    const collect = (favs, offers) => favs.forEach((f) => {
+      const limit = wanted.get(f.path).cond;
+      offers.filter((o) => o.path === f.path.replace(/\/$/, '') && !seen.has(o.id) && (!limit || !RANK[o.cond] || RANK[o.cond] <= limit)).forEach((o) => {
+        seen.add(o.id);
+        let hit = result.found.find((c) => c.path === f.path);
+        const url = urlFor(baseName(f.name), 1);
+        if (!hit) result.found.push(hit = { path: f.path, name: f.name, img: f.img, url: url.pathname + url.search, offers: [] });
+        if (hit.offers.length < 8) hit.offers.push({ cond: o.cond, priceText: o.priceText, comment: o.comment, language: langs.includes(',') || !langs ? o.language : '' });
+      });
     });
-    const result = { at: Date.now(), total: list.length, found: [], unsure: [], complete: false };
+    const request = async (name, page, label) => {
+      GM_setValue('checkLock', Date.now());
+      GM_setValue(key, result);
+      search.status = `Requête ${result.requests + 1} : ${label}...`;
+      renderAll();
+      if (result.requests) await pause(1200 + Math.random() * 800); // rythme volontairement mesuré
+      result.requests++;
+      const doc = await fetchSellerPage(urlFor(name, page));
+      const offers = sellerOffers(doc);
+      return { offers, pages: pageCount(doc, offers.length) };
+    };
+
     search.running = true;
-    let i = 0;
+    GM_setValue(key, result);
     try {
-      for (const query of queries.values()) {
-        GM_setValue('checkLock', Date.now());
-        search.status = `Recherche ${i + 1} / ${queries.size} : ${query.name}...`;
-        renderAll();
-        if (i++) await pause(3000 + Math.random() * 3000); // rythme volontairement lent
+      const queue = planQueries(list);
+      let scanned = false;
+      // Petit catalogue : le lire en entier coûte moins que chercher carte par carte
+      if (queue.length > 1) {
+        const first = await request('', 1, 'taille du catalogue');
+        collect(list, first.offers);
+        if (first.pages <= queue.length) {
+          for (let page = 2; page <= first.pages; page++) collect(list, (await request('', page, `catalogue ${page} / ${first.pages}`)).offers);
+          scanned = true;
+        }
+      }
+      while (!scanned && queue.length) {
+        const query = queue.shift();
         try {
-          const url = sellerUrl(seller, game, query);
-          const doc = await fetchSellerPage(url);
-          const offers = sellerOffers(doc);
-          const more = /(?:Page|Seite)\s*1\s*\S+\s*([2-9]|\d{2,})/i.test(text(doc.querySelector('.pagination')));
-          query.favs.forEach((f) => {
-            const mine = offers.filter((o) => o.path === f.path.replace(/\/$/, ''));
-            if (mine.length) result.found.push({ path: f.path, name: f.name, img: f.img, url: url.pathname + url.search, offers: mine.slice(0, 8) });
-            else if (more) result.unsure.push({ name: f.name, url: url.pathname + url.search });
-          });
+          const first = await request(query.name, 1, query.name);
+          const split = byName(query.favs);
+          // Mot commun trop large : revenir à une recherche par nom
+          if (split.length > 1 && first.pages > split.length) { collect(query.favs, first.offers); queue.unshift(...split); continue; }
+          collect(query.favs, first.offers);
+          const last = Math.min(first.pages, MAX_PAGES);
+          for (let page = 2; page <= last; page++) collect(query.favs, (await request(query.name, page, `${query.name} ${page} / ${last}`)).offers);
+          if (first.pages > MAX_PAGES) {
+            const url = urlFor(query.name, 1);
+            query.favs.forEach((f) => result.unsure.push({ name: f.name, url: url.pathname + url.search }));
+          }
         } catch (e) {
           if (e.blocked) throw e;
-          query.favs.forEach((f) => result.unsure.push({ name: f.name, url: sellerUrl(seller, game, query).pathname }));
+          const url = urlFor(query.name, 1);
+          query.favs.forEach((f) => result.unsure.push({ name: f.name, url: url.pathname + url.search }));
         }
         GM_setValue(key, result);
       }
       result.complete = true;
-      GM_setValue(key, result);
       search.status = '';
     } catch (e) {
-      search.status = 'Cardmarket a bloqué la recherche : recharge la page, puis réessaie plus tard.';
+      search.status = e.blocked ? 'Cardmarket a bloqué la recherche : recharge la page, puis réessaie plus tard.' : `Recherche interrompue (${e.message}).`;
     }
+    GM_setValue(key, result);
     search.running = false;
     GM_setValue('checkLock', 0);
     renderAll();
@@ -1587,12 +1651,12 @@
     if (result) {
       const again = button('↻ Relancer', () => searchSeller(seller, game));
       again.disabled = search.running;
-      body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again));
+      body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - ${result.requests ? `${result.requests} requête(s), ` : ''}recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again));
       result.found.forEach((c) => {
         const thumb = el('img', { alt: '' });
         if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(c.img)) thumb.src = c.img;
         const link = el('a', { href: c.url, target: '_blank', rel: 'noopener', textContent: c.name, title: 'Voir chez ce vendeur (nouvel onglet)' });
-        const offers = el('span', { textContent: c.offers.map((o) => [o.cond, o.priceText, o.comment].filter(Boolean).join(' ')).join('  |  ') });
+        const offers = el('span', { textContent: c.offers.map((o) => [o.cond, o.language, o.priceText, o.comment].filter(Boolean).join(' ')).join('  |  ') });
         const item = el('div', { className: 'cmf-sf-item' }, thumb, link, offers);
         if (messages && addCard) item.append(button('+ Carte', () => addCard(c.name, c.path)));
         body.append(item);
