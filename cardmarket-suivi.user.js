@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.14.0
+// @version      1.15.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -1055,43 +1055,107 @@
     };
     doc.title = `Photos - ${sellerFromPage()} (${photos.length})`;
     doc.head.append(make('style', { textContent: `
-      body{margin:0;padding:12px;background:#151515;color:#eee;font:14px sans-serif}
-      h1{margin:0 0 4px;font-size:18px} p{margin:0 0 12px;color:#aaa}
-      main{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;align-items:start}
-      figure{margin:0;padding:6px;background:#222;border-radius:6px}
-      figure img{display:block;width:100%;max-height:88vh;object-fit:contain;cursor:zoom-in}
-      figure.zoom{grid-column:1/-1;overflow:auto}
-      figure.zoom img{width:auto;max-width:none;max-height:none;margin:auto;cursor:zoom-out}
-      figcaption{padding-top:4px;font-size:12px;color:#aaa}` }));
-    const grid = make('main');
-    doc.body.append(make('h1', { textContent: `${photos.length} photo(s) de ${sellerFromPage()}` }),
-      make('p', { textContent: 'Clic sur une photo : taille réelle. Recharger cet onglet efface les photos.' }), grid);
+      html,body{margin:0;height:100%;overflow:hidden;background:#151515;color:#eee;font:13px sans-serif}
+      body{display:flex}
+      nav{flex:0 0 108px;overflow-y:auto;padding:6px;box-sizing:border-box;background:#222}
+      nav button{display:block;position:relative;width:100%;height:96px;margin:0 0 6px;padding:0;border:3px solid transparent;border-radius:6px;background:#000;cursor:pointer;opacity:.6}
+      nav button[aria-current=true]{border-color:#3d9bff;opacity:1}
+      nav img{display:block;width:100%;height:100%;object-fit:contain}
+      nav span{position:absolute;left:2px;bottom:2px;padding:0 5px;border-radius:3px;background:rgba(0,0,0,.75);color:#fff;font-size:11px}
+      main{flex:1;position:relative;overflow:hidden;min-width:0;cursor:zoom-in;touch-action:none}
+      main.zoom{cursor:zoom-out}
+      main img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;user-select:none}
+      main img[hidden]{display:none}
+      .info{position:absolute;top:8px;left:8px;right:8px;display:flex;gap:8px;align-items:center;pointer-events:none}
+      .info span,.info button{padding:5px 10px;border-radius:5px;background:rgba(0,0,0,.7);color:#eee;font:13px sans-serif}
+      .info button{margin-left:auto;border:1px solid #888;cursor:pointer;pointer-events:auto}` }));
+    const nav = make('nav');
+    const stage = make('main');
+    const label = make('span');
+    const loupe = make('button', { type: 'button' });
+    doc.body.append(nav, stage);
 
-    const jobs = photos.map((photo, i) => {
-      const img = make('img', { alt: photo.name, src: photo.thumb.src }); // vignette en attendant
-      const caption = make('figcaption', { textContent: `${i + 1}. Chargement...` });
-      const figure = make('figure', {}, img, caption);
-      img.addEventListener('click', () => figure.classList.toggle('zoom'));
-      grid.append(figure);
-      return { photo, img, caption, i };
+    let current = 0;
+    let zoom = false;
+    let point = { x: 0.5, y: 0.5 };
+    // Vue ajustée : photo entière à l'écran. Loupe : pixels réels, la souris déplace la zone visible
+    const place = () => {
+      const { img, status } = items[current];
+      const W = stage.clientWidth;
+      const H = stage.clientHeight;
+      if (zoom && img.naturalWidth) {
+        const scale = Math.max(1, 2 * Math.min(W / img.naturalWidth, H / img.naturalHeight));
+        const w = img.naturalWidth * scale;
+        const h = img.naturalHeight * scale;
+        const x = w <= W ? (W - w) / 2 : -point.x * (w - W);
+        const y = h <= H ? (H - h) / 2 : -point.y * (h - H);
+        Object.assign(img.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+      } else {
+        img.removeAttribute('style');
+      }
+      stage.classList.toggle('zoom', zoom);
+      label.textContent = `${current + 1} / ${items.length} - ${status}`;
+      loupe.textContent = zoom ? '✕ Quitter la loupe (Échap)' : '🔍 Loupe (clic sur la photo)';
+    };
+    const show = (index) => {
+      current = (index + items.length) % items.length;
+      zoom = false;
+      items.forEach((item, i) => {
+        item.img.hidden = i !== current;
+        item.img.removeAttribute('style');
+        item.button.setAttribute('aria-current', i === current);
+      });
+      items[current].button.scrollIntoView({ block: 'nearest' });
+      place();
+    };
+    const track = (e) => {
+      const r = stage.getBoundingClientRect();
+      // Marge de 10 % pour atteindre les bords de la carte sans viser le bord de l'écran
+      const ratio = (v) => Math.min(1, Math.max(0, (v - 0.1) / 0.8));
+      point = { x: ratio((e.clientX - r.left) / r.width), y: ratio((e.clientY - r.top) / r.height) };
+    };
+
+    const items = photos.map((photo, i) => {
+      const img = make('img', { alt: photo.name, src: photo.thumb.src, draggable: false }); // vignette en attendant
+      const button = make('button', { type: 'button', title: photo.name },
+        make('img', { alt: photo.name, src: photo.thumb.src }), make('span', { textContent: `${i + 1}` }));
+      button.addEventListener('click', () => show(i));
+      nav.append(button);
+      stage.append(img);
+      return { photo, img, button, status: 'Chargement...' };
     });
+    stage.append(make('div', { className: 'info' }, label, loupe));
+    stage.addEventListener('click', (e) => { track(e); zoom = !zoom; place(); });
+    stage.addEventListener('pointermove', (e) => { if (zoom) { track(e); place(); } });
+    loupe.addEventListener('click', (e) => { e.stopPropagation(); point = { x: 0.5, y: 0.5 }; zoom = !zoom; place(); });
+    doc.addEventListener('keydown', (e) => {
+      const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+      if (step) { e.preventDefault(); show(current + step); }
+      if (e.key === 'Escape' && zoom) { zoom = false; place(); }
+    });
+    win.addEventListener('resize', place);
+    show(0);
+
+    const jobs = items.slice();
     const loadNext = async () => {
       const job = jobs.shift();
       if (!job || win.closed) return;
-      const { photo, img, caption, i } = job;
+      const { photo, img } = job;
       for (let attempt = 1; ; attempt++) {
         try {
           await loadImage(img, await fullPhotoUrl(photo.modal));
-          caption.textContent = `${i + 1}. ${img.naturalWidth} x ${img.naturalHeight} px`;
+          job.status = `${img.naturalWidth} x ${img.naturalHeight} px`;
           break;
         } catch (e) {
           if (attempt < 3) continue;
           img.onload = img.onerror = null;
           img.src = photo.thumb.src;
-          caption.textContent = `${i + 1}. Pleine résolution indisponible (${e.message}) : utilise "Download" dans la conversation.`;
+          job.status = `Pleine résolution indisponible (${e.message}) : utilise "Download" dans la conversation.`;
           break;
         }
       }
+      if (win.closed) return;
+      place();
       await loadNext();
     };
     for (let n = 0; n < 4; n++) loadNext(); // 4 chargements en parallèle
