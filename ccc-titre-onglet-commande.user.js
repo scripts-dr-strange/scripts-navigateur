@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Titre onglet commande
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.0
-// @description  Titre d'onglet avec le numéro (et le nom client pour certains utilisateurs) et rond à la couleur du mode de traitement avec logo CCC
+// @version      1.4.0
+// @description  Titre d'onglet avec le numéro (et le nom client pour certains utilisateurs) et rond à la couleur du mode de traitement avec logo CCC, ligne à la couleur du statut
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
 // @grant        none
@@ -25,6 +25,18 @@
     const LOGO_CCC = 'M240,47.57a4.39,4.39,0,0,1,3,4.18v39.8c0,2.15-.11,2.26-2.21,2.26H212.32c-2,0-2.12-.16-2.13-2.08,0-6.45-.05-12.89-.05-19.33,0-.88-.21-1.17-1.46-1.57l-18.3-6c-2-.84-2.71-.79-3.67.53l-42.83,58.9c-2.43,3.34-2.43,3.32,0,6.69l43,59a2.24,2.24,0,0,0,2.48.78q9.14-3,18.16-5.93a3.84,3.84,0,0,0,2.66-3.63c0-5.92,0-11.84,0-17.75,0-1.94.17-2.1,2.12-2.1H241c2,0,2.1.14,2.1,2.11V204.2a3.53,3.53,0,0,1-2.44,3.36L94.62,255c-1.89.61-2.17.54-3.4-1.14L1.71,130.76c-2.3-3.16-2.28-3.17.06-6.4,0,0,88.54-121.58,89.59-123s1.5-1.54,3.13-1ZM102.9,217.5a1.61,1.61,0,0,0,2,.49c3.31-.93,6.58-2,10-3.05-.44-.61-.75-1.06-1.08-1.5L53.27,130.19c-1.76-2.42-1.77-2.77,0-5.16L115,40.19c-3-1-5.83-1.9-8.7-2.77-2.52-.76-3-.59-4.52,1.48L38.92,125.19c-1.39,1.92-1.42,2.73,0,4.68ZM157,201.11,105.57,130.3c-1.87-2.58-1.87-2.84,0-5.36L157.1,54l-11.18-3.63a.62.62,0,0,0-.7.23l-54.3,74.58c-1.41,1.94-1.42,2.84,0,4.8l53.91,74a1.33,1.33,0,0,0,1.83.59Z';
     // Hauteur du logo dans le rond de 64 px
     const HAUTEUR_LOGO = 40;
+    // Épaisseur de la ligne de statut, en px sur 64
+    const HAUTEUR_LIGNE = 9;
+
+    // Couleur du statut, lue sur son badge dans la page.
+    // Une livraison "Expédiée" est prioritaire sur le statut de la commande.
+    function couleurStatut() {
+        const badge = document.querySelector('fieldset span.label-shipped')
+            || document.querySelector('fieldset > h4 > span.label-color:not([class*="label-processing-"])');
+        const couleur = badge && getComputedStyle(badge).backgroundColor;
+        // Pas de badge ou badge sans fond : pas de ligne
+        return couleur && couleur !== 'rgba(0, 0, 0, 0)' ? couleur : null;
+    }
 
     // Icône d'onglet : rond plein de la couleur du mode (indépendant du titre)
     function colorerOnglet() {
@@ -37,14 +49,24 @@
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 64;
         const ctx = canvas.getContext('2d');
+        // Avec une ligne de statut, le rond est réduit pour lui laisser la place
+        const ligne = couleurStatut();
+        const rayon = ligne ? 26 : 32;
+
         ctx.fillStyle = couleur;
         ctx.beginPath();
-        ctx.arc(32, 32, 32, 0, 2 * Math.PI);
+        ctx.arc(32, rayon, rayon, 0, 2 * Math.PI);
         ctx.fill();
 
+        if (ligne) {
+            ctx.fillStyle = ligne;
+            ctx.fillRect(0, 64 - HAUTEUR_LIGNE, 64, HAUTEUR_LIGNE);
+        }
+
         // Logo noir centré
-        const echelle = HAUTEUR_LOGO / 255.32;
-        ctx.translate(32 - (243.07 * echelle) / 2, 32 - HAUTEUR_LOGO / 2);
+        const hauteur = HAUTEUR_LOGO * rayon / 32;
+        const echelle = hauteur / 255.32;
+        ctx.translate(32 - (243.07 * echelle) / 2, rayon - hauteur / 2);
         ctx.scale(echelle, echelle);
         ctx.fillStyle = '#000';
         ctx.fill(new Path2D(LOGO_CCC));
