@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namespace    https://www.cccgrading.com/ccc-gradereport-guard-sonore
-// @version      0.6.14
+// @version      0.6.15
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : rien de coloré au départ ; à la première tentative sur un bouton en erreur il se colore, un message court s'affiche au-dessus et un son est demandé (un second clic passe).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -318,7 +318,9 @@
   function scanCards() {
     const table = $('table.table');
     if (!table) return [];
-    const iVD = $$('thead th', table).map((t) => t.textContent.trim()).indexOf('VD');
+    const heads = $$('thead th', table).map((t) => t.textContent.trim());
+    const iVD = heads.indexOf('VD'), iNom = heads.indexOf('Nom');
+    const iSpec = ['S.1', 'S.2', 'S.3', 'S.4'].map((h) => heads.indexOf(h)).filter((i) => i >= 0);
     const out = [];
     let cur = null;
     $$('tbody > tr', table).forEach((tr) => {
@@ -331,6 +333,8 @@
           valueTxt: ((tr.cells[iVD] && tr.cells[iVD].textContent) || '').trim(),
           service: (tr.cells[0] ? tr.cells[0].textContent : '').replace(numEl.textContent, '').trim(),
           hasPdf: !!$('a[href*="pdf_grade_report"]', tr),
+          nameEmpty: iNom >= 0 && !!tr.cells[iNom] && !tr.cells[iNom].textContent.trim(),
+          specEtc: iSpec.some((i) => tr.cells[i] && /\betc\b/i.test(tr.cells[i].textContent)),
         };
         cur.value = num(cur.valueTxt.replace(/€/g, ''));
         out.push(cur);
@@ -723,6 +727,17 @@
     e.preventDefault();
     e.stopImmediatePropagation();
   }
+
+  // Ouverture de la page de notation d'une carte sans nom, ou dont une Spec contient « etc. » : erreur (carte non corrigée).
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href*="edit_grade_report"]');
+    if (!a || cur) return;
+    const m = (a.getAttribute('href') || '').match(/cards\/(\d+)\//);
+    const c = m && cards.find((x) => x.id === m[1]);
+    if (!c || !(c.nameEmpty || c.specEtc)) return;
+    if (!downHeld) fire('ccc-guard-sound');
+    showBubble(a, 'Carte non corrigée - Tu n’as pas lu le titre ? (' + (c.nameEmpty ? 'nom vide' : 'Spec contenant « etc. »') + ')');
+  }, true);
 
   document.addEventListener('click', (e) => {
     longPress = pressAt > 0 && Date.now() - pressAt >= LONG_MS; pressAt = 0;
