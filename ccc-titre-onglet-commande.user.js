@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Titre onglet commande
 // @namespace    https://www.cccgrading.com/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Titre d'onglet avec le numéro (et le nom client pour certains utilisateurs) et rond à la couleur du mode de traitement avec logo CCC, ligne à la couleur du statut
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -63,12 +63,12 @@
             ctx.fillRect(0, 64 - HAUTEUR_LIGNE, 64, HAUTEUR_LIGNE);
         }
 
-        // Logo noir centré
+        // Logo centré : blanc en Super-Express, noir sinon
         const hauteur = HAUTEUR_LOGO * rayon / 32;
         const echelle = hauteur / 255.32;
         ctx.translate(32 - (243.07 * echelle) / 2, rayon - hauteur / 2);
         ctx.scale(echelle, echelle);
-        ctx.fillStyle = '#000';
+        ctx.fillStyle = mode === 'super-express' ? '#fff' : '#000';
         ctx.fill(new Path2D(LOGO_CCC));
 
         document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
