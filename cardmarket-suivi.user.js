@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.19.0
+// @version      1.19.1
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -32,12 +32,11 @@
     bad: { label: 'État non conforme', short: 'Non conf.', color: '#d93025', row: '#f5aea8', ink: '#fff',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 16.5s1.5-2.5 4-2.5s4 2.5 4 2.5 M9 9h.01 M15 9h.01' }, // sourire inversé
     offer: { label: 'Offre envoyée', short: 'Offre', color: '#7b3fc4', row: '#e4d4f7', ink: '#fff',
-      gap: true, icon: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M7.5 7.5h.01' }, // étiquette
+      gap: true, icon: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M6.6 6.4a1.6 1.6 0 1 1 2.2 1.5c-.6.3-.8.6-.8 1.2 M8 11.3h.01' }, // étiquette avec point d'interrogation
     firm: { label: 'Non négociable', short: 'Non négo.', color: '#8b5a2b', row: '#dbc0a4', ink: '#fff',
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
-      pricon: 'M9 5a5 5 0 1 0 0 10a5 5 0 0 0 0-10z M11 9a5 5 0 1 1 0 10 M9 8v4 M7.5 9.2h3 M7.5 11.2h3 M17 3l-1 2 M20 6l-2 1 M21 10l-2 .2',
-      icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
+      icon: 'M12 7c-.6-1.2-1.7-1.7-3-1.7-1.6 0-2.9.9-2.9 2.3 0 3.3 6 1.6 6 4.9 0 1.4-1.3 2.4-3.1 2.4-1.5 0-2.7-.6-3.2-1.8 M9 3.5v2 M9 16.5v2 M17 8.5v4.5 M17 16h.01 M14.5 4.5l1-2 M19.5 4.5l-1-2 M21 8.5l2-.5 M21 12.5l2 .5' }, // euro
     mark: { label: 'Flag', short: 'Flag', color: '#e0529c', row: '#fde6f5', ink: '#fff', gap: true,
       icon: 'M5 21V4 M5 4h13l-3 4.5 3 4.5H5' }, // drapeau
   };
@@ -311,7 +310,9 @@
     .cmf-card .cmf-remove{position:absolute;top:3px;right:5px;padding:0 4px;border:0;background:none;color:#999;cursor:pointer}
     .cmf-msg{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;flex:none;max-width:none;overflow:auto;padding:6px 8px;background:#eef4fb;border:1px solid #9bb0c9;border-radius:6px;font-size:12px}
     .cmf-msg-cards{width:100%;max-height:28vh}
-    .cmf-msg-cards>.cmf-fold{order:-2;align-self:flex-start}
+    .cmf-msg-cards{position:relative}
+    .cmf-msg-cards>.cmf-fold{position:absolute;top:2px;right:6px;z-index:1;padding:0 6px!important;font-size:11px!important;line-height:16px;opacity:.7;border-color:transparent!important;background:transparent!important}
+    .cmf-msg-cards>.cmf-fold:hover{opacity:1;background:#fff!important}
     .cmf-msg-cards>.cmf-photos{order:-1}
     .cmf-msg-cards.cmf-folded>*:not(.cmf-fold):not(.cmf-photos){display:none!important}
     .cmf-msg-replies{max-height:20vh}
@@ -1119,7 +1120,7 @@
     const applyFold = () => {
       const folded = GM_getValue('msgFolded', false);
       panel.classList.toggle('cmf-folded', folded);
-      fold.textContent = folded ? '▸ Déplier les cartes' : '▾ Replier les cartes';
+      fold.textContent = folded ? '▸ Déplier' : '▾ Replier';
       reserve();
     };
     if (window.ResizeObserver) new ResizeObserver(reserve).observe(container);
