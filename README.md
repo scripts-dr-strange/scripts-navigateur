@@ -8,7 +8,7 @@ Pour qu'une modification soit prise en compte par Tampermonkey, **augmenter `@ve
 | `ccc-gradereport-guard.user.js` | Couleurs GradeReport (live), version sans son |
 | `ccc-gradereport-guard-sonore.user.js` | Même chose, version sonore (rien de coloré au départ ; couleur + message + son à la première tentative sur un bouton en erreur ; Option + clic = pas de son) |
 | `ccc-gradereport-guard-sonore-son.user.js` | Compagnon de la version sonore : envoie la demande de son au service local du Mac (installé par `installer_lanceurs.command`, section 3d) |
-| `ccc-titre-onglet-commande.user.js` | Titre d'onglet des pages commande : numéro, nom, prénom |
+| `ccc-titre-onglet-commande.user.js` | Titre d'onglet des pages commande : numéro (+ nom client pour les utilisateurs autorisés) ; rond à la couleur du mode de traitement |
 | `cardmarket-suivi.user.js` | Cardmarket : flags sur les offres, alerte si prix/état modifié, filtres langue/état par défaut, cartes favorites classées par zones sur l'accueil du jeu avec suivi des nouvelles offres, messages types, galerie des photos reçues |
 
 Installation : ouvrir l'URL « raw » du fichier dans Chrome, Tampermonkey propose l'installation.
