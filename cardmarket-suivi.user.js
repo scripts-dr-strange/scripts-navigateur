@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.18.0
+// @version      1.19.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -25,17 +25,18 @@
       icon: 'M22 2 11 13 M22 2 15 22 11 13 2 9 22 2' }, // avion en papier
     relance: { label: 'Relance 1', short: 'Relance', color: '#f2c200', row: '#fff1a8', ink: '#222',
       icon: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0' }, // cloche
-    offer: { label: 'Offre envoyée', short: 'Offre', color: '#7b3fc4', row: '#e4d4f7', ink: '#fff',
-      icon: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M7.5 7.5h.01' }, // étiquette
     ok: { label: 'État satisfaisant', short: 'Satisfaisant', color: '#2e9e44', row: '#c9eecf', ink: '#fff', gap: true,
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 14s1.5 2.5 4 2.5s4-2.5 4-2.5 M9 9h.01 M15 9h.01' }, // sourire
     meh: { label: 'État pas fou', short: 'Pas fou', color: '#c8ad7f', row: '#efe3c8', ink: '#222',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 15h8 M9 9h.01 M15 9h.01' }, // visage neutre
     bad: { label: 'État non conforme', short: 'Non conf.', color: '#d93025', row: '#f5aea8', ink: '#fff',
       icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M8 16.5s1.5-2.5 4-2.5s4 2.5 4 2.5 M9 9h.01 M15 9h.01' }, // sourire inversé
-    firm: { label: 'Non négociable', short: 'Non négo.', color: '#8b5a2b', row: '#dbc0a4', ink: '#fff', gap: true,
+    offer: { label: 'Offre envoyée', short: 'Offre', color: '#7b3fc4', row: '#e4d4f7', ink: '#fff',
+      gap: true, icon: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M7.5 7.5h.01' }, // étiquette
+    firm: { label: 'Non négociable', short: 'Non négo.', color: '#8b5a2b', row: '#dbc0a4', ink: '#fff',
       icon: 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4' }, // cadenas
     expensive: { label: 'Trop cher', short: 'Trop cher', color: '#ef9a9a', row: '#fce4e4', ink: '#222',
+      pricon: 'M9 5a5 5 0 1 0 0 10a5 5 0 0 0 0-10z M11 9a5 5 0 1 1 0 10 M9 8v4 M7.5 9.2h3 M7.5 11.2h3 M17 3l-1 2 M20 6l-2 1 M21 10l-2 .2',
       icon: 'M18 6.5a7 7 0 1 0 0 11 M3 10h10 M3 14h8' }, // euro
     mark: { label: 'Flag', short: 'Flag', color: '#e0529c', row: '#fde6f5', ink: '#fff', gap: true,
       icon: 'M5 21V4 M5 4h13l-3 4.5 3 4.5H5' }, // drapeau
@@ -228,7 +229,7 @@
     .article-row[data-cmf=changed]{background-color:#ffd3a1!important;box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf=suspect]{box-shadow:inset 6px 0 0 #f57c00}
     .article-row[data-cmf] div:not(.cmf-side):not(.cmf-note){background-color:transparent!important}
-    .cmf-lock{display:inline-flex;vertical-align:middle;margin-right:4px;color:${STATUS.firm.color}}
+    .cmf-lock{display:inline-flex;vertical-align:middle;margin-right:4px}
     .cmf-lock svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
     ${['offer', 'firm', 'expensive'].map((k) => [k, STATUS[k]]).concat([['changed', { row: '#ffd3a1', color: '#f57c00' }]])
       .map(([k, st]) => `.article-row[data-cmf][data-cmf-price=${k}] div.col-offer.col-offer{background-color:${st.row}!important;box-shadow:inset 0 0 0 2px ${st.color}}`).join('\n    ')}
@@ -310,6 +311,9 @@
     .cmf-card .cmf-remove{position:absolute;top:3px;right:5px;padding:0 4px;border:0;background:none;color:#999;cursor:pointer}
     .cmf-msg{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;flex:none;max-width:none;overflow:auto;padding:6px 8px;background:#eef4fb;border:1px solid #9bb0c9;border-radius:6px;font-size:12px}
     .cmf-msg-cards{width:100%;max-height:28vh}
+    .cmf-msg-cards>.cmf-fold{order:-2;align-self:flex-start}
+    .cmf-msg-cards>.cmf-photos{order:-1}
+    .cmf-msg-cards.cmf-folded>*:not(.cmf-fold):not(.cmf-photos){display:none!important}
     .cmf-msg-replies{max-height:20vh}
     .cmf-msg-cards .cmf-sf{margin-top:0}
     .cmf-msg button.cmf-photos{align-self:flex-start;flex:0 0 auto;background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
@@ -413,11 +417,17 @@
   }
 
   // Petit cadenas devant le prix d'une offre non négociable
-  function markFirm(row, firm) {
+  function priceIcon(key) {
+    const st = STATUS[key];
+    const node = el('span', { className: 'cmf-lock', title: st.label }, icon(st.pricon || st.icon));
+    node.style.color = st.color === '#ef9a9a' ? '#d9534f' : st.color;
+    return node;
+  }
+  function markFirm(row, key) {
     row.querySelectorAll('.cmf-lock').forEach((n) => n.remove());
-    if (!firm) return;
+    if (!key) return;
     row.querySelectorAll('.col-offer .price-container span.color-primary.text-nowrap, .mobile-offer-container span.color-primary.text-nowrap').forEach((price) => {
-      const lock = el('span', { className: 'cmf-lock', title: STATUS.firm.label }, icon(STATUS.firm.icon));
+      const lock = priceIcon(key);
       price.prepend(lock); // dans le montant : reste sur la même ligne quelle que soit la mise en page
     });
   }
@@ -456,7 +466,7 @@
       b.style.color = on ? STATUS[key].ink : '';
       b.title = on ? `${STATUS[key].label} (cliquer pour retirer)` : STATUS[key].label;
     });
-    markFirm(row, active.includes('firm'));
+    markFirm(row, active.find((k) => SLOT[k] === 'price'));
     markNew(row, fresh);
     const note = side.querySelector('.cmf-note');
     note.replaceChildren();
@@ -1100,6 +1110,20 @@
     const replies = el('div', { className: 'cmf-replies' }, buttons, button('✎ Modifier / ajouter', () => openEditor(fill), 'cmf-primary'));
     area.form.before(el('div', { className: 'cmf-msg cmf-msg-cards' }, line, cards));
     area.form.after(el('div', { className: 'cmf-msg cmf-msg-replies' }, replies));
+    // Replier les cartes, et laisser la conversation défiler au-dessus du bloc fixe
+    const panel = document.querySelector('.cmf-msg-cards');
+    const fold = button('', () => { GM_setValue('msgFolded', !GM_getValue('msgFolded', false)); applyFold(); }, 'cmf-fold');
+    panel.prepend(fold);
+    const container = area.form.parentElement;
+    const reserve = () => { document.body.style.paddingBottom = `${Math.ceil(container.getBoundingClientRect().height) + 12}px`; };
+    const applyFold = () => {
+      const folded = GM_getValue('msgFolded', false);
+      panel.classList.toggle('cmf-folded', folded);
+      fold.textContent = folded ? '▸ Déplier les cartes' : '▾ Replier les cartes';
+      reserve();
+    };
+    if (window.ResizeObserver) new ResizeObserver(reserve).observe(container);
+    applyFold();
     widenMessages();
     addCard = (name, path) => {
       if (path) suggestions.paths.set(name, path);
@@ -1399,7 +1423,8 @@
     const name = names.get((f.product || '').replace(/\/$/, '')) || cardName(f);
     const title = f.product ? el('a', { href: `/${langPrefix()}${f.product}`, target: '_blank', rel: 'noopener', textContent: name }) : el('span', { textContent: name });
     const price = el('span', { className: 'cmf-mprice' }, f.priceText);
-    if (list.includes('firm')) price.prepend(el('span', { className: 'cmf-lock', title: STATUS.firm.label }, icon(STATUS.firm.icon)));
+    const pk = list.find((k) => SLOT[k] === 'price');
+    if (pk) price.prepend(priceIcon(pk));
     if (state && priceKey) price.dataset.cmfPrice = priceKey;
     const chips = el('span', { className: 'cmf-chips' }, ...list.map((k) => {
       const chip = el('span', { textContent: STATUS[k].short });
