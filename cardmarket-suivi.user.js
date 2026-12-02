@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.20.1
+// @version      1.21.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -535,7 +535,8 @@
     const match = idProduct && [...document.querySelectorAll('.card-image img')].find((i) => i.src.split('?')[0].endsWith(`/${idProduct}.jpg`));
     const img = (match && match.src) || (og && og.content) || '';
     const path = stripLang(location.pathname).replace(/\/$/, '');
-    return { path, game: gameOf(path), name, set, img };
+    const idMetacard = (document.querySelector('input[name="idMetacard"]') || {}).value;
+    return { path, game: gameOf(path), name, set, img, idProduct, idMetacard };
   }
 
   // Les numéros d'annonce sont croissants : une offre au-dessus du repère est considérée comme nouvelle
@@ -792,6 +793,121 @@
   }
 
   let homeStatus = '';
+
+  // ---------- Wantlist "Favori" ----------
+  const WANT_LIST = 'Favori';
+  let wantStatus = '';
+  let wantBusy = false;
+  const blockedError = () => Object.assign(new Error('bloqué'), { blocked: true });
+  async function cmGet(url) {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (res.status === 403 || res.status === 429) throw blockedError();
+    if (!res.ok) throw new Error(`erreur ${res.status}`);
+    return { url: res.url, doc: new DOMParser().parseFromString(await res.text(), 'text/html') };
+  }
+  async function cmPost(game, action, data) {
+    const res = await fetch(`/${langPrefix()}/${game}/PostGetAction/${action}`, { method: 'POST', body: new URLSearchParams(data), credentials: 'same-origin' });
+    if (res.status === 403 || res.status === 429) throw blockedError();
+    if (!res.ok) throw new Error(`erreur ${res.status}`);
+    return res;
+  }
+  const tokenOf = (doc) => (doc.querySelector('input[name="__cmtkn"]') || {}).value || '';
+
+  // Cherche, parmi les listes de la page "Wants", celle qui s'appelle "Favori"
+  function findWantList(doc) {
+    const idOf = (a) => (a.getAttribute('href').match(/idWantsList=(\d+)/) || [])[1];
+    const links = [...doc.querySelectorAll('a[href*="idWantsList="]')];
+    for (const a of links) {
+      const id = idOf(a);
+      let box = a;
+      while (box.parentElement && new Set(links.filter((l) => box.parentElement.contains(l)).map(idOf)).size === 1) box = box.parentElement;
+      const named = [...box.querySelectorAll('*')].some((n) => !n.children.length && n.textContent.trim().toLowerCase() === WANT_LIST.toLowerCase());
+      if (named) return id;
+    }
+    return '';
+  }
+
+  // Cartes déjà dans la liste : chemin du produit -> identifiants à supprimer
+  function wantedCards(doc) {
+    const found = new Map();
+    doc.querySelectorAll('form[action$="WantsList_DeleteWant"]').forEach((form) => {
+      const idWant = (form.querySelector('[name="idWant"]') || {}).value;
+      let node = form;
+      let link = null;
+      while (node.parentElement && !link) { node = node.parentElement; link = node.querySelector('a[href*="/Products/"]'); }
+      if (!idWant || !link) return;
+      const path = stripLang(link.getAttribute('href').split('?')[0]).replace(/\/$/, '');
+      if (!found.has(path)) found.set(path, idWant);
+    });
+    return found;
+  }
+
+  async function productIds(fav) {
+    if (fav.idProduct) return fav;
+    const { doc } = await cmGet(`/${langPrefix()}${fav.path}`);
+    const idProduct = (doc.querySelector('input[name="idProduct"]') || {}).value;
+    if (!idProduct) throw new Error(`carte introuvable : ${fav.name}`);
+    const patch = { idProduct, idMetacard: (doc.querySelector('input[name="idMetacard"]') || {}).value || '' };
+    patchFav(fav.path, patch);
+    return Object.assign({}, fav, patch);
+  }
+
+  async function syncWantlist(game) {
+    if (wantBusy) return;
+    wantBusy = true;
+    const say = (msg) => { wantStatus = msg; renderAll(); };
+    try {
+      const favs = favorites().filter((f) => f.game === game);
+      if (!favs.length) { say('Aucune favorite à envoyer.'); return; }
+      say('Recherche de la liste...');
+      const base = `/${langPrefix()}/${game}/Wants`;
+      let hub = await cmGet(base);
+      let id = findWantList(hub.doc);
+      let created = false;
+      if (!id) {
+        say('Création de la liste...');
+        await cmPost(game, 'WantsList_CreateWantsList', { __cmtkn: tokenOf(hub.doc), wlName: WANT_LIST });
+        hub = await cmGet(base);
+        id = findWantList(hub.doc);
+        created = true;
+        if (!id) throw new Error('liste introuvable après création');
+      }
+      const list = await cmGet(`${base}/${id}`);
+      const token = tokenOf(list.doc);
+      const existing = wantedCards(list.doc);
+      const keep = new Set(favs.map((f) => f.path));
+      const missing = favs.filter((f) => !existing.has(f.path));
+      const extra = [...existing].filter(([path]) => !keep.has(path));
+      let done = 0;
+      for (const fav of missing) {
+        say(`Ajout ${done + 1}/${missing.length} : ${fav.name}`);
+        const card = await productIds(fav);
+        await cmPost(game, 'Wantslist_AddWantByProduct', {
+          __cmtkn: token, idProduct: card.idProduct, idMetacard: card.idMetacard || '', idWantsList: id,
+          amount: '1', minCondition: String(settings().cond || 1), wishPrice: '', mailAlert: 'on',
+          'extra[isSigned]': '0', 'extra[isFirstEd]': '0', 'extra[isAltered]': '0',
+        });
+        done += 1;
+        await pause(400);
+      }
+      let removed = 0;
+      for (const [, idWant] of extra) {
+        say(`Retrait ${removed + 1}/${extra.length}`);
+        await cmPost(game, 'WantsList_DeleteWant', { __cmtkn: token, idWantsList: id, idWant });
+        removed += 1;
+        await pause(400);
+      }
+      const parts = [created ? 'liste créée' : '', `${done} ajoutée${done > 1 ? 's' : ''}`, `${removed} retirée${removed > 1 ? 's' : ''}`, `${favs.length - missing.length} déjà présentes`].filter(Boolean);
+      say(`✓ Wantlist "${WANT_LIST}" à jour (${parts.join(', ')}) `);
+      wantStatus = '';
+      homeStatus = `✓ Wantlist "${WANT_LIST}" à jour : ${parts.join(', ')}`;
+    } catch (e) {
+      wantStatus = e.blocked ? 'Bloqué par Cardmarket, réessaie plus tard' : `Échec de la mise à jour (${e.message})`;
+    } finally {
+      wantBusy = false;
+      renderAll();
+    }
+  }
   function renderHome() {
     const game = homeGame();
     const main = document.querySelector('main');
@@ -799,7 +915,7 @@
     const list = favorites().filter((f) => f.game === game).sort(byOrder);
     const zones = zonesOf(game);
     const auto = settings().autoCheck;
-    const sig = JSON.stringify([list, zones, homeStatus, auto]);
+    const sig = JSON.stringify([list, zones, homeStatus, auto, wantStatus, wantBusy]);
     let box = main.querySelector('.cmf-home');
     if (box && box.dataset.sig === sig) return;
     if (!box) {
@@ -815,6 +931,10 @@
       head.append(button('↻ Vérifier les annonces', () => checkNewOffers(game, 10 * 60e3)),
         checkbox('Vérifier automatiquement (toutes les 6 h)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
         el('span', { className: 'cmf-status', textContent: homeStatus }));
+      const want = button(`♥ Mettre à jour la wantlist "${WANT_LIST}"`, () => syncWantlist(game));
+      want.disabled = wantBusy;
+      want.title = 'Crée la liste de souhaits "Favori" sur Cardmarket si besoin, y ajoute les favorites manquantes et retire celles qui ne sont plus favorites';
+      head.append(want, el('span', { className: 'cmf-status', textContent: wantStatus }));
     }
     box.replaceChildren(head);
     if (!list.length) box.append(el('p', { textContent: 'Aucune favorite pour ce jeu. Utilise "☆ Ajouter aux favoris" sur la page d\'une carte.' }));
