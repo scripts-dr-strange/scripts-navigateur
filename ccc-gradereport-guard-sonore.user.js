@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namespace    https://www.cccgrading.com/ccc-gradereport-guard-sonore
-// @version      0.6.15
+// @version      0.6.16
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : rien de coloré au départ ; à la première tentative sur un bouton en erreur il se colore, un message court s'affiche au-dessus et un son est demandé (un second clic passe).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -674,6 +674,7 @@
   // Clic sur un bouton d'action qui n'est PAS bloqué : seul Option fait du bruit (chicken).
   const optClick = (e, mode) => { if (downHeld || mode !== 'chicken' || !isOpt(e)) return; fire('ccc-guard-sound-chicken'); };
   // Clic bloqué avec avertissement : son d'erreur, ou (avec Option) chicken / silence / son d'erreur selon le mode ; rien avec la flèche du bas.
+  const grWarned = new Set();   // cartes pour lesquelles « GradeReport non attendu » a déjà été signalé à la tentative de création : plus de son à la génération
   const beep = (e, mode) => {
     if (downHeld) return;
     if (isOpt(e) && mode === 'chicken') { fire('ccc-guard-sound-chicken'); return; }
@@ -706,7 +707,8 @@
     try { console.log('[CCC GR v' + VERSION + '] clic bloqué', JSON.stringify({ mode, alt: !!e.altKey, long: longPress, bas: downHeld, grAttendu: ev.exp.exp, reds: ev.reds, orange: ev.orange })); } catch (e3) { /* ignoré */ }
     update();
     const soft = !ev.orange && ev.reds.length > 0 && ev.reds.every((r) => r === SOFT_SIDE_MSG);   // seule alerte = trait de côté très proche d'un coin : affichée, sans son
-    if (!soft) beep(e, mode);
+    const genSilent = grWarned.has(cur.id) && !ev.orange && ev.reds.length > 0 && ev.reds.every((r) => r.indexOf('GradeReport non attendu') === 0);   // déjà signalé à la création : écrit seulement
+    if (!soft && !genSilent) beep(e, mode);
     e.preventDefault();
     e.stopImmediatePropagation();
   }
@@ -720,6 +722,7 @@
     // l'avertissement vaut pour les deux boutons « Créer un GR » (le second est grisé aussi et passe directement)
     $$('.report-retry-button', cur.wrapper).forEach((b) => retryWarned.add(b.getAttribute('data-report-retry') || b.textContent));
     retryWarned.add(key);
+    grWarned.add(cur.id);
     try { console.log('[CCC GR v' + VERSION + '] clic bloqué (créer un GR)', JSON.stringify({ mode, alt: !!e.altKey, long: longPress, bas: downHeld, grAttendu: ev.exp.exp, reds: ev.reds, orange: ev.orange })); } catch (e3) { /* ignoré */ }
     update();
     beep(e, mode);
