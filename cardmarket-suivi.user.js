@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.22.0
+// @version      1.23.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -332,11 +332,20 @@
     .cmf-block-btns .cmf-btn{margin-left:0;padding:0!important;width:26px;height:26px;box-sizing:border-box}
     .cmf-block-btns .cmf-btn svg{width:16px;height:16px;flex:0 0 16px}
     .cmf-block-btns .cmf-btn.cmf-gap{margin-left:10px}
-    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(480px,calc((100% - 14px) / 3)),1fr));align-items:center;gap:6px}
-    .cmf-block .cmf-card-name{flex:1 1 120px;min-width:0}
+    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(700px,1fr));align-items:center;gap:6px}
+    #MessageComposer.cmf-flow{position:static!important;margin-top:12px;z-index:auto}
+    #MessageThread.cmf-flow{overflow:visible!important;height:auto!important;max-height:none!important}
+    .cmf-block>.cmf-cart-note:not(:empty){flex:0 0 100%;white-space:normal;order:99}
+    .cmf-block>.cmf-cart-note:empty{display:none}
+    .cmf-block .cmf-thumb{height:20px;width:auto;max-width:16px;flex:0 0 auto;border-radius:2px;object-fit:cover}
+    .cmf-block .cmf-thumb[hidden]{display:none}
+    .cmf-block .cmf-block-btns{flex:0 0 auto;gap:3px}
+    .cmf-block .cmf-block-btns .cmf-btn.cmf-gap{margin-left:7px}
+    .cmf-msg .cmf-block button.cmf-cart{width:26px;height:26px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+    .cmf-block .cmf-cart svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
     .cmf-block>*{flex:0 0 auto}
-    .cmf-block>.cmf-card-name{flex:1 1 120px}
-    .cmf-block>.cmf-cart-note{flex:0 1 auto;min-width:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cmf-block>.cmf-card-name{flex:1 1 90px;min-width:70px}
+    .cmf-block>.cmf-cart-note{font-size:11px}
     .cmf-msg button.cmf-cart{background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
     .cmf-msg button.cmf-cart:disabled{opacity:.6}
     .cmf-block{padding:3px 6px;border:2px solid #c3d0e0;border-radius:6px;background:#fff}
@@ -1105,13 +1114,15 @@
     const cards = flagged.concat(seen, recent, favorites()).filter((c) => c.name);
     const paths = new Map();
     const prices = new Map();
+    const imgs = new Map();
     const ids = new Map(flagged.map((c) => [c.name, c.id]));
     cards.forEach((c) => {
       if (!paths.has(c.name)) paths.set(c.name, c.path); // la plus probable d'abord
       if (c.price && !prices.has(c.name)) prices.set(c.name, c.price);
     });
+    favorites().forEach((f) => { if (f.img && f.name && !imgs.has(f.name)) imgs.set(f.name, f.img); });
     const blocks = (flagged.length ? flagged : seen.slice(0, 1)).slice(0, MAX_BLOCKS).map((c) => c.name);
-    return { blocks: blocks.length ? blocks : [''], all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids };
+    return { blocks: blocks.length ? blocks : [''], all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids, imgs };
   }
 
   function moveTemplate(from, to) {
@@ -1179,7 +1190,7 @@
       const base = form.getBoundingClientRect();
       const margin0 = parseFloat(cards.style.marginLeft) || 0;
       const formLeft = base.left; // le formulaire n'est pas décalé par notre marge
-      const target = Math.min(vw, Math.max(base.width, 3 * 540 + 12 + 16));
+      const target = Math.min(vw, Math.max(base.width, 2 * 700 + 6 + 100));
       const left = Math.max(8, Math.min(formLeft + base.width / 2 - target / 2, vw + 8 - target));
       const margin = `${Math.round(left - formLeft)}px`;
       if (cards.style.width !== `${target}px`) cards.style.width = `${target}px`;
@@ -1247,7 +1258,9 @@
   }
 
   // Marqueurs d'état et de prix depuis un bloc carte (mêmes règles de cumul que dans le listing)
-  const BLOCK_STATUS = ['ok', 'meh', 'bad', 'offer', 'firm', 'expensive'];
+  const BLOCK_STATUS = ['sent', 'relance', 'ok', 'meh', 'bad', 'offer', 'firm', 'expensive'];
+  const BLOCK_GAPS = new Set(['ok', 'offer']); // espace entre les groupes : suivi | état | prix
+  const CART_ICON = 'M2 3h3l2.4 11.5h10.6l2-8H6.2 M9 20a1 1 0 1 0 0.01 0 M17 20a1 1 0 1 0 0.01 0';
   function refreshStatus(block) {
     const on = statusesOf(block.articleId ? getFlag(block.articleId) : null);
     block.statusBtns.forEach((b) => {
@@ -1339,23 +1352,34 @@
       block.remove.title = 'Retirer ce bloc';
       // Entrée dans un champ ne doit pas envoyer le message
       [block.card, block.price].forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }));
-      block.cart = button('🛒 Panier', () => addToCart(block), 'cmf-cart');
+      block.cart = button('', () => addToCart(block), 'cmf-cart');
+      block.cart.append(icon(CART_ICON));
       block.cart.title = 'Ajouter l\'annonce de ce vendeur au panier';
+      block.cart.setAttribute('aria-label', 'Ajouter au panier');
       block.cartNote = el('span', { className: 'cmf-cart-note' });
       block.card.addEventListener('input', () => { block.cartNote.replaceChildren(); block.cart.disabled = false; });
       block.statusBtns = BLOCK_STATUS.map((key) => {
         const st = STATUS[key];
-        const b = button('', () => toggleBlockStatus(block, key), st.gap ? 'cmf-btn cmf-gap' : 'cmf-btn');
+        const b = button('', () => toggleBlockStatus(block, key), BLOCK_GAPS.has(key) ? 'cmf-btn cmf-gap' : 'cmf-btn');
         b.dataset.status = key;
         b.title = st.label;
         b.append(icon(st.icon));
         return b;
       });
       const statusRow = el('div', { className: 'cmf-block-btns' }, ...block.statusBtns);
+      const thumb = el('img', { className: 'cmf-thumb', alt: '', draggable: false, hidden: true });
+      const showThumb = () => {
+        const src = suggestions.imgs.get(block.card.value.trim());
+        const ok = src && /^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(src);
+        if (ok) thumb.src = src; else thumb.removeAttribute('src');
+        thumb.hidden = !ok;
+      };
+      block.card.addEventListener('input', showThumb);
+      showThumb();
       block.card.addEventListener('input', () => { block.articleId = suggestions.ids.get(block.card.value.trim()) || ''; refreshStatus(block); });
       block.articleId = suggestions.ids.get(name) || '';
       refreshStatus(block);
-      block.node = el('div', { className: 'cmf-block' }, block.num, block.card, listing, listed, block.price, block.cart, block.cartNote, block.remove, statusRow);
+      block.node = el('div', { className: 'cmf-block' }, block.num, thumb, block.card, listing, listed, block.price, block.cart, statusRow, block.remove, block.cartNote);
       ['focusin', 'click'].forEach((type) => block.node.addEventListener(type, (e) => { if (e.target !== block.remove) select(block); }));
       blocks.push(block);
       add.before(block.node);
@@ -1395,17 +1419,19 @@
     const panel = document.querySelector('.cmf-msg-cards');
     const fold = button('', () => { GM_setValue('msgFolded', !GM_getValue('msgFolded', false)); applyFold(); }, 'cmf-fold');
     panel.prepend(fold);
-    const container = area.form.parentElement;
-    const reserve = () => { document.body.style.paddingBottom = `${Math.ceil(container.getBoundingClientRect().height) + 12}px`; };
+    // La zone de saisie quitte sa position collée en bas : elle défile avec la page, sous les messages
+    const composer = area.form.closest('#MessageComposer') || area.form.parentElement;
+    composer.classList.add('cmf-flow');
+    const thread = document.getElementById('MessageThread');
+    if (thread) thread.classList.add('cmf-flow');
     const applyFold = () => {
       const folded = GM_getValue('msgFolded', false);
       panel.classList.toggle('cmf-folded', folded);
       fold.textContent = folded ? '▸ Déplier' : '▾ Replier';
-      reserve();
     };
-    if (window.ResizeObserver) new ResizeObserver(reserve).observe(container);
     applyFold();
     widenMessages();
+    setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 400);
     addCard = (name, path) => {
       if (path) suggestions.paths.set(name, path);
       const empty = blocks.find((x) => !x.card.value.trim());
