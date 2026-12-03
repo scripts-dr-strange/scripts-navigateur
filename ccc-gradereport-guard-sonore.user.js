@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namespace    https://www.cccgrading.com/ccc-gradereport-guard-sonore
-// @version      0.6.16
+// @version      0.6.17
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : rien de coloré au départ ; à la première tentative sur un bouton en erreur il se colore, un message court s'affiche au-dessus et un son est demandé (un second clic passe).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -226,6 +226,7 @@
   // surface/corner/side = justification présente ; cornerPure/sidePure = élément de coin (resp. de côté) qui ne touche pas l'autre zone ;
   // drawOnCard = tracé draw/line sur la carte ; labels = labels parsés (parseLabel)
   const SOFT_SIDE_MSG = 'Côtés 10 : tracé border très proche d’un coin, touche le bord : repositionner (alerte sans son).';
+  const SOFT_CORNER_MSG = 'Coins 10 : tracé border tout juste dans le coin : repositionner (alerte sans son).';
   function grMsgs(st, kind, canvas) {
     const msgs = [];
     const sub = calcSub(st);
@@ -240,7 +241,7 @@
         if (sub.surface != null && sub.surface < 10 && !canvas.surface) msgs.push('Surface < 10 : aucun label, tracé (draw) ni ligne (line) sur le schéma.');
         if (sub.corner != null && sub.corner < 10 && !canvas.corner && !canvas.cornerFree) msgs.push('Coins < 10 : aucun tracé border sur un coin, ni label ◜ près d’un coin, ni D.U.I en diagonale.');
         if (sub.side != null && sub.side < 10 && !canvas.side) msgs.push("Côtés < 10 : aucun tracé border le long d'un bord, ni label Silv. / D.U.I sur un bord.");
-        if (sub.corner === 10 && canvas.corner) msgs.push('Coins 10 : tracé border ou label (◜ près d’un coin, D.U.I, Silv.) sur un coin : repositionner pour ne pas toucher le coin.');
+        if (sub.corner === 10 && canvas.corner) msgs.push(canvas.cornerDeep ? 'Coins 10 : tracé border ou label (◜ près d’un coin, D.U.I, Silv.) sur un coin : repositionner pour ne pas toucher le coin.' : SOFT_CORNER_MSG);
         if (sub.side === 10 && canvas.side) msgs.push(canvas.sideFar ? 'Côtés 10 : tracé border ou label (Silv., D.U.I) sur un bord : repositionner pour ne pas toucher le bord.' : SOFT_SIDE_MSG);
         if (sub.surface === 10 && canvas.drawOnCard) msgs.push('Surface 10 : tracé (draw) ou ligne (line) sur la carte.');
         msgs.push(...labelMsgs(sub.surface, canvas.labels));
@@ -472,7 +473,8 @@
     const offs = [];
     for (let ox = -Math.ceil(ext); ox <= Math.ceil(ext); ox++) for (let oy = -Math.ceil(ext); oy <= Math.ceil(ext); oy++) if (Math.hypot(ox, oy) <= ext + 1e-9) offs.push([ox, oy]);
     const cn = SIDE_NEAR_PX * (W / 534.24);
-    let corner = false, side = false, sideFar = false;
+    const ci = Math.max(0, c - (cn - c));   // symétrique de la marge côté : un point de coin à moins de (cn - c) px de la limite de coin est « tout juste dans le coin »
+    let corner = false, side = false, sideFar = false, cornerDeep = false;
     const pts = pathPoints(o, 1);
     for (let i = 0; i < pts.length && !(corner && side); i++) {
       const p = pts[i];
@@ -482,10 +484,10 @@
         if (Math.abs(contourDist(q, frame)) > 1.5) continue;               // la partie visible est une fine bande sur le contour
         const dx = Math.min(Math.abs(q[0] - frame.left), Math.abs(q[0] - (frame.left + W)));
         const dy = Math.min(Math.abs(q[1] - frame.top), Math.abs(q[1] - (frame.top + H)));
-        if (dx <= c && dy <= c) corner = true; else { side = true; if (!(dx <= cn && dy <= cn)) sideFar = true; }
+        if (dx <= c && dy <= c) { corner = true; if (dx < ci && dy < ci) cornerDeep = true; } else { side = true; if (!(dx <= cn && dy <= cn)) sideFar = true; }
       }
     }
-    return { corner, side, sideFar };
+    return { corner, side, sideFar, cornerDeep };
   }
   // Un label « touche » une zone si son rectangle englobant atteint la bande du contour (même tolérance que border)
   // Label « près d'un coin » : une partie de son rectangle est à moins de CORNER_NEAR_PX des deux bords qui forment un coin
@@ -522,7 +524,7 @@
   function canvasMarks() {
     const rs = reports();
     if (!rs.length) return undefined;
-    const marks = { surface: false, corner: false, side: false, cornerPure: false, sidePure: false, cornerFree: false, sideFar: false, drawOnCard: false, labels: [], dbg: [] };
+    const marks = { surface: false, corner: false, side: false, cornerPure: false, sidePure: false, cornerFree: false, sideFar: false, cornerDeep: false, drawOnCard: false, labels: [], dbg: [] };
     const note = (c, sd) => {                                  // un élément de coin / de côté (ou les deux : mixte)
       if (c) marks.corner = true;
       if (sd) marks.side = true;
@@ -537,7 +539,7 @@
       objs.forEach((o) => {
         try {
           if (o.type === 'path' && o.__cccTool === 'border') {
-            if (ok) { const h = borderHits(o, frame); note(h.corner, h.side); if (h.sideFar) marks.sideFar = true; } else { marks.corner = true; marks.side = true; marks.sideFar = true; }   // cadre illisible : on ne bloque pas
+            if (ok) { const h = borderHits(o, frame); note(h.corner, h.side); if (h.sideFar) marks.sideFar = true; if (h.cornerDeep) marks.cornerDeep = true; } else { marks.corner = true; marks.side = true; marks.sideFar = true; marks.cornerDeep = true; }   // cadre illisible : on ne bloque pas
           } else if (o.type === 'path' || o.type === 'line') {
             marks.surface = true;
             if (ok) {
@@ -553,14 +555,14 @@
             if (l.base === '◜') {                       // ◜ : près d'un coin = défaut de coin ; ailleurs = défaut de surface
               if (ok) {
                 const near = labelNearCorner(o, frame); dbg.nearCorner = near;
-                if (near) note(true, false);
+                if (near) { note(true, false); marks.cornerDeep = true; }
                 else { l.kind = 'defect'; marks.surface = true; dbg.surface = true; }
-              } else note(true, false);                 // cadre illisible : comportement d'avant (coin)
+              } else { note(true, false); marks.cornerDeep = true; }                 // cadre illisible : comportement d'avant (coin)
             }
-            else if (l.base === 'D.U.I' && isDiagonal(o)) note(true, false);   // en diagonale : ne vise que les coins
+            else if (l.base === 'D.U.I' && isDiagonal(o)) { note(true, false); marks.cornerDeep = true; }   // en diagonale : ne vise que les coins
             else if (l.base === 'D.U.I' || l.base === 'Silv.') {
               if (l.base === 'D.U.I' && l.sfx.indexOf('glob') >= 0) marks.cornerFree = true;   // D.U.I-Glob. sur un côté : les coins ne sont pas forcément à 10 (accepté)
-              if (ok) { const h = labelHits(o, frame); dbg.hit = h; note(h.corner, h.side); if (h.side) marks.sideFar = true; } else { dbg.noFrame = true; marks.corner = true; marks.side = true; marks.sideFar = true; }
+              if (ok) { const h = labelHits(o, frame); dbg.hit = h; note(h.corner, h.side); if (h.side) marks.sideFar = true; if (h.corner) marks.cornerDeep = true; } else { dbg.noFrame = true; marks.corner = true; marks.side = true; marks.sideFar = true; marks.cornerDeep = true; }
             }
           }
         } catch (e) { marks.dbg.push({ error: String(e && e.message) }); }   // objet illisible : ignoré (erreur notée pour le diagnostic)
@@ -706,7 +708,7 @@
     try { if (ev.marks) console.log('[CCC GR v' + VERSION + ']', JSON.stringify({ reds: ev.reds, corner: ev.marks.corner, side: ev.marks.side, surface: ev.marks.surface, labels: ev.marks.dbg })); } catch (e2) { /* ignoré */ }
     try { console.log('[CCC GR v' + VERSION + '] clic bloqué', JSON.stringify({ mode, alt: !!e.altKey, long: longPress, bas: downHeld, grAttendu: ev.exp.exp, reds: ev.reds, orange: ev.orange })); } catch (e3) { /* ignoré */ }
     update();
-    const soft = !ev.orange && ev.reds.length > 0 && ev.reds.every((r) => r === SOFT_SIDE_MSG);   // seule alerte = trait de côté très proche d'un coin : affichée, sans son
+    const soft = !ev.orange && ev.reds.length > 0 && ev.reds.every((r) => r === SOFT_SIDE_MSG || r === SOFT_CORNER_MSG);   // seule alerte = trait de côté très proche d'un coin : affichée, sans son
     const genSilent = grWarned.has(cur.id) && !ev.orange && ev.reds.length > 0 && ev.reds.every((r) => r.indexOf('GradeReport non attendu') === 0);   // déjà signalé à la création : écrit seulement
     if (!soft && !genSilent) beep(e, mode);
     e.preventDefault();
