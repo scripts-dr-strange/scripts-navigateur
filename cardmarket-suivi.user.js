@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.21.0
+// @version      1.22.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -269,7 +269,16 @@
     .cmf-fav.cmf-on{background:#ffd54a;color:#222}
     .cmf-bar .cmf-fav{margin-left:0;border-color:#b58900}
     .cmf-bar .cmf-fav.cmf-on{background:#ffd54a}
-    .cmf-home{margin:16px auto}
+    .cmf-home{margin:16px 0;padding:0 16px;width:100%;box-sizing:border-box}
+    .cmf-cols{display:flex;gap:16px;align-items:flex-start}
+    .cmf-main{flex:1 1 0;min-width:0}
+    .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box;padding:8px;border:2px dashed #b9b9b9;border-radius:8px;background:#f6f6f6}
+    .cmf-paused.cmf-over{background:#ececec}
+    .cmf-paused .cmf-grid{grid-template-columns:1fr}
+    .cmf-paused .cmf-card{opacity:.8}
+    .cmf-paused h3{margin:0 0 2px;font-size:15px}
+    .cmf-paused .cmf-grid p{margin:0;font-size:12px;color:#888}
+    .cmf-paused>p{margin:0 0 6px;font-size:12px;color:#777}
     .cmf-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;font-size:13px}
     .cmf-head h2{margin:0;font-size:20px}
     .cmf-head label{display:flex;align-items:center;gap:5px;margin:0}
@@ -285,8 +294,7 @@
     .cmf-ghosts>p{margin:0 0 6px;font-weight:600;color:#8a1c14}
     .article-row.cmf-ghost>*:not(.cmf-side){opacity:.45;filter:grayscale(.4)}
     .article-row.cmf-ghost>.cmf-side .cmf-note{color:#8a1c14;font-weight:600}
-    .cmf-new-pill{display:inline-block;flex:0 0 auto;align-self:center;margin-right:4px;padding:0 5px;border-radius:8px;background:#d6336c;color:#fff;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap}
-    .cmf-new-pill+* a{white-space:nowrap}
+    .cmf-new-pill{display:inline-block;flex:0 0 auto;align-self:center;margin:0 4px;padding:0 5px;border-radius:8px;background:#d6336c;color:#fff;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap}
     .cmf-sf{margin-top:6px;font-size:12px;color:#222}
     .cmf-sf button{padding:3px 9px;font-size:12px;border:1px solid #b58900;border-radius:4px;background:#fff6cf;color:#222;cursor:pointer}
     .cmf-sf button:disabled{opacity:.55;cursor:default}
@@ -444,15 +452,15 @@
     });
   }
 
-  // Pastille "Nouveau" à droite du drapeau du pays du vendeur
+  // Pastille "Nouveau" à droite du drapeau de langue (celui à côté de l'état)
   function markNew(row, fresh) {
     row.querySelectorAll('.cmf-new-pill').forEach((n) => n.remove());
     if (!fresh) return;
-    row.querySelectorAll('.seller-name').forEach((name) => {
-      const pill = el('span', { className: 'cmf-new-pill', textContent: 'Nouveau', title: 'Annonce apparue depuis ta dernière visite' });
-      const flag = name.querySelector(':scope > .icon');
-      if (flag) flag.after(pill); else name.prepend(pill);
-    });
+    const attrs = row.querySelector('.product-attributes');
+    if (!attrs) return;
+    const pill = el('span', { className: 'cmf-new-pill', textContent: 'Nouveau', title: 'Annonce apparue depuis ta dernière visite' });
+    const flag = attrs.querySelector(':scope > span.icon');
+    if (flag) flag.after(pill); else attrs.prepend(pill);
   }
 
   function renderRow(row, flags, visibleIds) {
@@ -522,6 +530,8 @@
   const gameOf = (productPath) => productPath.split('/')[1] || '';
   const langPrefix = () => location.pathname.split('/')[1] || 'en';
   const favorites = () => GM_listValues().filter((k) => k.startsWith(FAV)).map((k) => GM_getValue(k)).filter(Boolean);
+  // Favorites suivies : les cartes glissées dans "Ne plus suivre" restent favorites mais ne sont plus vérifiées
+  const followed = () => favorites().filter((f) => !f.paused);
 
   function readCard() {
     const p = pageType();
@@ -751,7 +761,11 @@
     const list = favorites().filter((f) => f.game === game && f.path !== path && (known.has(f.zone) ? f.zone : '') === zoneId).sort(byOrder).map((f) => f.path);
     const at = beforePath ? list.indexOf(beforePath) : -1;
     list.splice(at < 0 ? list.length : at, 0, path);
-    list.forEach((p, order) => patchFav(p, { zone: zoneId, order }));
+    list.forEach((p, order) => patchFav(p, { zone: zoneId, order, paused: false }));
+    renderAll();
+  }
+  function pauseCard(path) {
+    patchFav(path, { paused: true, newCount: 0, goneCount: 0, capped: false });
     renderAll();
   }
 
@@ -770,7 +784,7 @@
     });
   }
 
-  function favCard(game, zoneId, f) {
+  function favCard(game, zoneId, f, onDropOn) {
     const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
     if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(f.img)) thumb.src = f.img;
     const label = el('span', {}, el('strong', { textContent: f.name }));
@@ -788,7 +802,7 @@
     const card = el('div', { className: 'cmf-card', draggable: true }, link, remove);
     card.addEventListener('dragstart', (e) => { dragged = f.path; e.dataTransfer.setData('text/plain', f.name); e.dataTransfer.effectAllowed = 'move'; });
     card.addEventListener('dragend', () => { dragged = ''; });
-    dropTarget(card, (path) => moveCard(game, path, zoneId, f.path));
+    dropTarget(card, onDropOn || ((path) => moveCard(game, path, zoneId, f.path)));
     return card;
   }
 
@@ -912,14 +926,16 @@
     const game = homeGame();
     const main = document.querySelector('main');
     if (!game || !main) return;
-    const list = favorites().filter((f) => f.game === game).sort(byOrder);
+    const everything = favorites().filter((f) => f.game === game).sort(byOrder);
+    const list = everything.filter((f) => !f.paused);
+    const stopped = everything.filter((f) => f.paused);
     const zones = zonesOf(game);
     const auto = settings().autoCheck;
-    const sig = JSON.stringify([list, zones, homeStatus, auto, wantStatus, wantBusy]);
+    const sig = JSON.stringify([everything, zones, homeStatus, auto, wantStatus, wantBusy]);
     let box = main.querySelector('.cmf-home');
     if (box && box.dataset.sig === sig) return;
     if (!box) {
-      box = el('section', { className: 'cmf-home container' });
+      box = el('section', { className: 'cmf-home' });
       const carousel = main.querySelector('#marketingCarousel');
       if (carousel) carousel.after(box); else main.prepend(box);
     }
@@ -931,14 +947,18 @@
       head.append(button('↻ Vérifier les annonces', () => checkNewOffers(game, 10 * 60e3)),
         checkbox('Vérifier automatiquement (toutes les 6 h)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
         el('span', { className: 'cmf-status', textContent: homeStatus }));
+    }
+    if (everything.length) {
       const want = button(`♥ Mettre à jour la wantlist "${WANT_LIST}"`, () => syncWantlist(game));
       want.disabled = wantBusy;
       want.title = 'Crée la liste de souhaits "Favori" sur Cardmarket si besoin, y ajoute les favorites manquantes et retire celles qui ne sont plus favorites';
       head.append(want, el('span', { className: 'cmf-status', textContent: wantStatus }));
     }
     box.replaceChildren(head);
-    if (!list.length) box.append(el('p', { textContent: 'Aucune favorite pour ce jeu. Utilise "☆ Ajouter aux favoris" sur la page d\'une carte.' }));
-    if (!list.length && !zones.length) return;
+    if (!everything.length) box.append(el('p', { textContent: 'Aucune favorite pour ce jeu. Utilise "☆ Ajouter aux favoris" sur la page d\'une carte.' }));
+    if (!everything.length && !zones.length) return;
+    const left = el('div', { className: 'cmf-main' });
+    if (!list.length) left.append(el('p', { textContent: stopped.length ? 'Aucune carte suivie : glisse une carte ici depuis "Ne plus suivre".' : 'Aucune favorite pour ce jeu.' }));
 
     const known = new Set(zones.map((z) => z.id));
     const section = (zone, index) => {
@@ -958,8 +978,15 @@
       dropTarget(node, (path) => moveCard(game, path, id, ''));
       return node;
     };
-    zones.forEach((z, i) => box.append(section(z, i)));
-    if (!zones.length || list.some((f) => !known.has(f.zone))) box.append(section(null));
+    zones.forEach((z, i) => left.append(section(z, i)));
+    if (!zones.length || list.some((f) => !known.has(f.zone))) left.append(section(null));
+    const side = el('div', { className: 'cmf-paused' },
+      el('h3', { textContent: `Mes cartes favorites - Ne plus suivre (${stopped.length})` }),
+      el('p', { textContent: 'Pas de vérification des nouveautés ni de recherche chez un vendeur.' }),
+      el('div', { className: 'cmf-grid' }, ...stopped.map((f) => favCard(game, 'paused', f, (path) => pauseCard(path)))));
+    if (!stopped.length) side.querySelector('.cmf-grid').append(el('p', { textContent: 'Glisse une carte ici pour ne plus la suivre.' }));
+    dropTarget(side, (path) => pauseCard(path));
+    box.append(el('div', { className: 'cmf-cols' }, left, side));
   }
 
   // ---------- Nouvelles offres ----------
@@ -1017,7 +1044,7 @@
   let checking = false;
   async function checkNewOffers(game, maxAge) {
     if (checking || Date.now() - GM_getValue('checkLock', 0) < 20000) return;
-    const due = favorites().filter((f) => f.game === game && Date.now() - (f.checkedAt || 0) > maxAge);
+    const due = followed().filter((f) => f.game === game && Date.now() - (f.checkedAt || 0) > maxAge);
     if (!due.length) { homeStatus = 'Déjà vérifié récemment.'; renderAll(); return; }
     checking = true;
     try {
@@ -1818,7 +1845,7 @@
 
   async function searchSeller(seller, game) {
     if (search.running) return;
-    const list = favorites().filter((f) => f.game === game);
+    const list = followed().filter((f) => f.game === game);
     if (!list.length) return;
     if (Date.now() - GM_getValue('checkLock', 0) < 20000) { search.status = 'Une vérification est déjà en cours, réessaie dans un instant.'; renderAll(); return; }
     const key = `${SELLER_FAV}${game}:${seller.toLowerCase()}`;
@@ -1906,7 +1933,7 @@
     const host = messages || (onSeller && (document.querySelector('.cmf-bar') || document.querySelector('main')));
     if (!seller || !host) return;
     const game = gameHere();
-    const count = favorites().filter((f) => f.game === game).length;
+    const count = followed().filter((f) => f.game === game).length;
     const result = GM_getValue(`${SELLER_FAV}${game}:${seller.toLowerCase()}`, null);
     let box = host.querySelector('.cmf-sf');
     const sig = JSON.stringify([count, search, result, !!addCard]);
