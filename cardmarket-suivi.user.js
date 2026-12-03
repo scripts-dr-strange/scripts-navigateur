@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.23.0
+// @version      1.24.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -272,11 +272,11 @@
     .cmf-home{margin:16px 0;padding:0 16px;width:100%;box-sizing:border-box}
     .cmf-cols{display:flex;gap:16px;align-items:flex-start}
     .cmf-main{flex:1 1 0;min-width:0}
-    .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box;padding:8px;border:2px dashed #b9b9b9;border-radius:8px;background:#f6f6f6}
-    .cmf-paused.cmf-over{background:#ececec}
+    .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
+    .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
+    .cmf-paused h2{margin:0 0 2px;font-size:20px}
     .cmf-paused .cmf-grid{grid-template-columns:1fr}
     .cmf-paused .cmf-card{opacity:.8}
-    .cmf-paused h3{margin:0 0 2px;font-size:15px}
     .cmf-paused .cmf-grid p{margin:0;font-size:12px;color:#888}
     .cmf-paused>p{margin:0 0 6px;font-size:12px;color:#777}
     .cmf-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px;font-size:13px}
@@ -333,8 +333,6 @@
     .cmf-block-btns .cmf-btn svg{width:16px;height:16px;flex:0 0 16px}
     .cmf-block-btns .cmf-btn.cmf-gap{margin-left:10px}
     .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(700px,1fr));align-items:center;gap:6px}
-    #MessageComposer.cmf-flow{position:static!important;margin-top:12px;z-index:auto}
-    #MessageThread.cmf-flow{overflow:visible!important;height:auto!important;max-height:none!important}
     .cmf-block>.cmf-cart-note:not(:empty){flex:0 0 100%;white-space:normal;order:99}
     .cmf-block>.cmf-cart-note:empty{display:none}
     .cmf-block .cmf-thumb{height:20px;width:auto;max-width:16px;flex:0 0 auto;border-radius:2px;object-fit:cover}
@@ -764,17 +762,13 @@
   }
 
   // Déplace une carte dans une zone, avant la carte visée ou à la fin
-  function moveCard(game, path, zoneId, beforePath) {
+  function moveCard(game, path, zoneId, beforePath, paused = false) {
     if (path === beforePath) return;
     const known = new Set(zonesOf(game).map((z) => z.id));
-    const list = favorites().filter((f) => f.game === game && f.path !== path && (known.has(f.zone) ? f.zone : '') === zoneId).sort(byOrder).map((f) => f.path);
+    const list = favorites().filter((f) => f.game === game && f.path !== path && !!f.paused === paused && (known.has(f.zone) ? f.zone : '') === zoneId).sort(byOrder).map((f) => f.path);
     const at = beforePath ? list.indexOf(beforePath) : -1;
     list.splice(at < 0 ? list.length : at, 0, path);
-    list.forEach((p, order) => patchFav(p, { zone: zoneId, order, paused: false }));
-    renderAll();
-  }
-  function pauseCard(path) {
-    patchFav(path, { paused: true, newCount: 0, goneCount: 0, capped: false });
+    list.forEach((p, order) => patchFav(p, Object.assign({ zone: zoneId, order, paused }, paused && p === path ? { newCount: 0, goneCount: 0, capped: false } : {})));
     renderAll();
   }
 
@@ -793,7 +787,7 @@
     });
   }
 
-  function favCard(game, zoneId, f, onDropOn) {
+  function favCard(game, zoneId, f, paused = false) {
     const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
     if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(f.img)) thumb.src = f.img;
     const label = el('span', {}, el('strong', { textContent: f.name }));
@@ -811,7 +805,7 @@
     const card = el('div', { className: 'cmf-card', draggable: true }, link, remove);
     card.addEventListener('dragstart', (e) => { dragged = f.path; e.dataTransfer.setData('text/plain', f.name); e.dataTransfer.effectAllowed = 'move'; });
     card.addEventListener('dragend', () => { dragged = ''; });
-    dropTarget(card, onDropOn || ((path) => moveCard(game, path, zoneId, f.path)));
+    dropTarget(card, (path) => moveCard(game, path, zoneId, f.path, paused));
     return card;
   }
 
@@ -970,31 +964,33 @@
     if (!list.length) left.append(el('p', { textContent: stopped.length ? 'Aucune carte suivie : glisse une carte ici depuis "Ne plus suivre".' : 'Aucune favorite pour ce jeu.' }));
 
     const known = new Set(zones.map((z) => z.id));
-    const section = (zone, index) => {
+    const showLoose = !zones.length || everything.some((f) => !known.has(f.zone));
+    // Mêmes zones des deux côtés : à gauche les cartes suivies, à droite celles qu'on ne suit plus
+    const section = (zone, index, paused) => {
       const id = zone ? zone.id : '';
-      const cards = list.filter((f) => (known.has(f.zone) ? f.zone : '') === id);
+      const cards = (paused ? stopped : list).filter((f) => (known.has(f.zone) ? f.zone : '') === id);
       const title = el('div', { className: 'cmf-zone-title' }, el('h3', { textContent: `${zone ? zone.name : 'Sans zone'} (${cards.length})` }));
-      if (zone) {
+      if (zone && !paused) {
         const tool = (label, hint, action, disabled) => { const b = button(label, action); b.title = hint; b.disabled = !!disabled; title.append(b); };
         tool('↑', 'Monter la zone', () => moveZone(game, index, -1), index === 0);
         tool('↓', 'Descendre la zone', () => moveZone(game, index, 1), index === zones.length - 1);
         tool('✎', 'Renommer la zone', () => renameZone(game, zone));
         tool('✕', 'Supprimer la zone', () => deleteZone(game, zone));
       }
-      const grid = el('div', { className: 'cmf-grid' }, ...cards.map((f) => favCard(game, id, f)));
+      const grid = el('div', { className: 'cmf-grid' }, ...cards.map((f) => favCard(game, id, f, paused)));
       if (!cards.length) grid.append(el('p', { textContent: 'Glisse une carte ici.' }));
       const node = el('div', { className: 'cmf-zone' }, title, grid);
-      dropTarget(node, (path) => moveCard(game, path, id, ''));
+      dropTarget(node, (path) => moveCard(game, path, id, '', paused));
       return node;
     };
-    zones.forEach((z, i) => left.append(section(z, i)));
-    if (!zones.length || list.some((f) => !known.has(f.zone))) left.append(section(null));
+    zones.forEach((z, i) => left.append(section(z, i, false)));
+    if (showLoose) left.append(section(null, 0, false));
     const side = el('div', { className: 'cmf-paused' },
-      el('h3', { textContent: `Mes cartes favorites - Ne plus suivre (${stopped.length})` }),
-      el('p', { textContent: 'Pas de vérification des nouveautés ni de recherche chez un vendeur.' }),
-      el('div', { className: 'cmf-grid' }, ...stopped.map((f) => favCard(game, 'paused', f, (path) => pauseCard(path)))));
-    if (!stopped.length) side.querySelector('.cmf-grid').append(el('p', { textContent: 'Glisse une carte ici pour ne plus la suivre.' }));
-    dropTarget(side, (path) => pauseCard(path));
+      el('h2', { textContent: `Mes cartes favorites - Ne plus suivre (${stopped.length})` }),
+      el('p', { textContent: 'Pas de vérification des nouveautés ni de recherche chez un vendeur.' }));
+    zones.forEach((z, i) => side.append(section(z, i, true)));
+    if (showLoose) side.append(section(null, 0, true));
+    left.prepend(head); // les deux colonnes démarrent à la même hauteur
     box.append(el('div', { className: 'cmf-cols' }, left, side));
   }
 
@@ -1419,19 +1415,32 @@
     const panel = document.querySelector('.cmf-msg-cards');
     const fold = button('', () => { GM_setValue('msgFolded', !GM_getValue('msgFolded', false)); applyFold(); }, 'cmf-fold');
     panel.prepend(fold);
-    // La zone de saisie quitte sa position collée en bas : elle défile avec la page, sous les messages
+    // La barre de saisie reste collée en bas de l'écran ; le fil se raccourcit pour ne jamais passer dessous
     const composer = area.form.closest('#MessageComposer') || area.form.parentElement;
-    composer.classList.add('cmf-flow');
     const thread = document.getElementById('MessageThread');
-    if (thread) thread.classList.add('cmf-flow');
+    const fit = () => {
+      const h = Math.ceil(composer.getBoundingClientRect().height);
+      document.body.style.paddingBottom = `${h + 12}px`;
+      if (!thread) return;
+      const atEnd = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 2;
+      const top = thread.getBoundingClientRect().top + window.scrollY;
+      const height = `${Math.max(160, Math.floor(window.innerHeight - top - h - 12))}px`;
+      if (thread.style.height !== height) {
+        thread.style.height = height;
+        thread.style.maxHeight = 'none';
+        if (atEnd) thread.scrollTop = thread.scrollHeight;
+      }
+    };
     const applyFold = () => {
       const folded = GM_getValue('msgFolded', false);
       panel.classList.toggle('cmf-folded', folded);
       fold.textContent = folded ? '▸ Déplier' : '▾ Replier';
+      fit();
     };
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(composer);
+    window.addEventListener('resize', fit);
     applyFold();
     widenMessages();
-    setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 400);
     addCard = (name, path) => {
       if (path) suggestions.paths.set(name, path);
       const empty = blocks.find((x) => !x.card.value.trim());
