@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.26.0
+// @version      1.27.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -328,36 +328,35 @@
     .cmf-msg-cards .cmf-sf{margin-top:0}
     .cmf-msg button.cmf-photos{align-self:flex-start;flex:0 0 auto;background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
     .cmf-replies,.cmf-block{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-    .cmf-block{flex-wrap:wrap}
-    .cmf-block-btns{flex:0 0 100%;display:flex;gap:4px;align-items:center}
-    .cmf-block-btns .cmf-btn{margin-left:0;padding:0!important;width:26px;height:26px;box-sizing:border-box}
-    .cmf-block-btns .cmf-btn svg{width:16px;height:16px;flex:0 0 16px}
-    .cmf-block-btns .cmf-btn.cmf-gap{margin-left:10px}
-    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(700px,1fr));align-items:center;gap:6px}
-    .cmf-block>.cmf-cart-note:not(:empty){flex:0 0 100%;white-space:normal;order:99}
-    .cmf-block>.cmf-cart-note:empty{display:none}
-    .cmf-block .cmf-thumb{height:20px;width:auto;max-width:16px;flex:0 0 auto;border-radius:2px;object-fit:cover}
+    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));align-items:center;gap:6px}
+    .cmf-blocks>.cmf-add{grid-column:1/-1;justify-self:start}
+    .cmf-block{flex-wrap:nowrap;position:relative;min-width:0;gap:5px}
+    .cmf-block>*{flex:0 0 auto}
+    .cmf-block>.cmf-card-name{flex:1 1 0;width:0;min-width:40px}
+    .cmf-block .cmf-block-btns{display:flex;gap:2px;align-items:center}
+    .cmf-block .cmf-block-btns .cmf-btn{margin-left:0;padding:0!important;width:22px;height:26px;box-sizing:border-box}
+    .cmf-block .cmf-block-btns .cmf-btn svg{width:15px;height:15px;flex:0 0 15px}
+    .cmf-block .cmf-block-btns .cmf-btn.cmf-gap{margin-left:6px}
+    .cmf-block .cmf-thumb{height:20px;width:auto;max-width:16px;border-radius:2px;object-fit:cover}
     .cmf-block .cmf-thumb[hidden]{display:none}
-    .cmf-block .cmf-block-btns{flex:0 0 auto;gap:3px}
-    .cmf-block .cmf-block-btns .cmf-btn.cmf-gap{margin-left:7px}
     .cmf-msg .cmf-block button.cmf-cart{width:26px;height:26px;padding:0;display:inline-flex;align-items:center;justify-content:center}
     .cmf-block .cmf-cart svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-    .cmf-block>*{flex:0 0 auto}
-    .cmf-block>.cmf-card-name{flex:1 1 90px;min-width:70px}
-    .cmf-block>.cmf-cart-note{font-size:11px}
+    .cmf-block>.cmf-cart-note:empty{display:none}
+    .cmf-block>.cmf-cart-note a{pointer-events:auto}
+    .cmf-block>.cmf-cart-note:not(:empty){pointer-events:none;position:absolute;left:0;top:100%;z-index:30;max-width:100%;box-sizing:border-box;padding:3px 8px;font-size:11px;background:#fff;border:1px solid #c3d0e0;border-radius:6px;box-shadow:0 2px 8px #0003;cursor:default}
     .cmf-msg button.cmf-cart{background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
     .cmf-msg button.cmf-cart:disabled{opacity:.6}
-    .cmf-block{padding:3px 6px;border:2px solid #c3d0e0;border-radius:6px;background:#fff}
+    .cmf-block{padding:3px 5px;border:2px solid #c3d0e0;border-radius:6px;background:#fff}
     .cmf-block.cmf-active{border-color:#0d5fb3;background:#d7e8fb}
     .cmf-msg .cmf-block button.cmf-num{font-weight:600}
     .cmf-msg .cmf-block.cmf-active button.cmf-num{background:#0d5fb3;border-color:#0d5fb3;color:#fff}
     .cmf-msg button.cmf-drop[hidden],.cmf-listed[hidden]{display:none}
-    .cmf-listed{font-weight:600;color:#222;white-space:nowrap}
+    .cmf-listed{font-weight:600;font-size:12px;color:#222;white-space:nowrap}
     .cmf-msg input{padding:3px 6px;font-size:12px;border:1px solid #999;border-radius:4px}
-    .cmf-msg input.cmf-offer{width:90px}
+    .cmf-msg input.cmf-offer{width:56px;padding:3px 4px}
     .cmf-tpls{display:contents}
     .cmf-tpls button.cmf-over{outline:2px dashed #0d5fb3}
-    .cmf-msg a.cmf-listing{padding:3px 9px;border-radius:4px;background:#2e9e44;color:#fff;font-weight:600;text-decoration:none}
+    .cmf-msg a.cmf-listing{padding:3px 6px;border-radius:4px;background:#2e9e44;color:#fff;font-weight:600;text-decoration:none}
     .cmf-msg a.cmf-listing[hidden]{display:none}
     .cmf-msg button,.cmf-modal button{padding:3px 9px;font-size:12px;border:1px solid #777;border-radius:4px;background:#fff;color:#222;cursor:pointer}
     .cmf-msg button.cmf-primary,.cmf-modal button.cmf-primary{background:#0d5fb3;border-color:#0d5fb3;color:#fff}
@@ -719,6 +718,7 @@
         GM_setValue(favKey(card), Object.assign({}, current, card, { seenMaxId: seen, newCount: 0, capped: false }));
       }
     }
+    if (card.img && GM_getValue(`img:${card.path}`, '') !== card.img) GM_setValue(`img:${card.path}`, card.img);
     // Historique des cartes consultées : sert à préremplir les messages
     const sellers = [...new Set([...document.querySelectorAll('.article-row:not(.cmf-ghost) .seller-name a')].map(text))];
     const recent = GM_getValue('recent', []);
@@ -1094,9 +1094,33 @@
   const cardName = (f) => f.name || (f.product || '').replace(/\/$/, '').split('/').pop().replace(/-/g, ' ') || `Annonce ${f.id}`;
 
   // Cartes du vendeur : celles suivies chez lui (une par fiche), sinon la dernière consultée
-  const MAX_BLOCKS = 6;
-  // Vérifie que les annonces marquées chez un vendeur existent encore (une fois par chargement de page,
+    // Vérifie que les annonces marquées chez un vendeur existent encore (une fois par chargement de page,
   // une recherche par carte) ; celles qui ont disparu sont retirées des conversations et des annonces marquées
+  // Miniature d'une carte : mémorisée quand on visite sa page, sinon lue une fois sur la fiche de la carte
+  const imgJobs = new Map();
+  let imgQueue = Promise.resolve();
+  const isCmImg = (src) => /^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(src || '');
+  function fetchCardImage(path) {
+    if (imgJobs.has(path)) return imgJobs.get(path);
+    const job = imgQueue.then(async () => {
+      try {
+        const res = await fetch(`/${langPrefix()}${path}`, { credentials: 'same-origin' });
+        if (!res.ok) return '';
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        const id = (doc.querySelector('input[name="idProduct"]') || {}).value;
+        const own = id && [...doc.querySelectorAll('.card-image img')].find((i) => (i.getAttribute('src') || '').split('?')[0].endsWith(`/${id}.jpg`));
+        const og = doc.querySelector('meta[property="og:image"]');
+        const img = (own && own.getAttribute('src')) || (og && og.content) || '';
+        if (isCmImg(img)) GM_setValue(`img:${path}`, img);
+        await pause(300);
+        return isCmImg(img) ? img : '';
+      } catch (e) { return ''; }
+    });
+    imgQueue = job;
+    imgJobs.set(path, job);
+    return job;
+  }
+
   const VERIFY_EVERY = 15 * 60 * 1000;
   const verifiedSellers = new Set();
   async function verifySeller(seller, game) {
@@ -1163,7 +1187,7 @@
       if (c.price && !prices.has(c.name)) prices.set(c.name, c.price);
     });
     favorites().forEach((f) => { if (f.img && f.name && !imgs.has(f.name)) imgs.set(f.name, f.img); });
-    const blocks = (flagged.length ? flagged : seen.slice(0, 1)).slice(0, MAX_BLOCKS).map((c) => c.name);
+    const blocks = (flagged.length ? flagged : seen.slice(0, 1)).map((c) => c.name);
     return { blocks: blocks.length ? blocks : [''], all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids, imgs };
   }
 
@@ -1232,7 +1256,7 @@
       const base = form.getBoundingClientRect();
       const margin0 = parseFloat(cards.style.marginLeft) || 0;
       const formLeft = base.left; // le formulaire n'est pas décalé par notre marge
-      const target = Math.min(vw, Math.max(base.width, 2 * 700 + 6 + 100));
+      const target = Math.min(vw, Math.max(base.width, 3 * 560 + 12 + 100));
       const left = Math.max(8, Math.min(formLeft + base.width / 2 - target / 2, vw + 8 - target));
       const margin = `${Math.round(left - formLeft)}px`;
       if (cards.style.width !== `${target}px`) cards.style.width = `${target}px`;
@@ -1377,7 +1401,8 @@
       });
     };
     const renumber = () => blocks.forEach((x, i) => {
-      x.num.textContent = `Carte ${i + 1}`;
+      x.num.textContent = String(i + 1);
+      x.num.title = `Carte ${i + 1} : les messages pré-rédigés utiliseront cette carte`;
       x.remove.hidden = blocks.length < 2;
     });
     const addBlock = (name) => {
@@ -1387,7 +1412,7 @@
       block.card = el('input', { type: 'text', value: name, placeholder: 'Nom de la carte', className: 'cmf-card-name' });
       block.card.setAttribute('list', 'cmf-cards');
       // Lien vers le listing de la carte ; nom saisi à la main : recherche Cardmarket
-      const listing = el('a', { className: 'cmf-listing', target: '_blank', rel: 'noopener', textContent: '↗ Listing' });
+      const listing = el('a', { className: 'cmf-listing', target: '_blank', rel: 'noopener', textContent: '↗' });
       const listed = el('span', { className: 'cmf-listed' });
       const update = () => {
         const value = block.card.value.trim();
@@ -1402,7 +1427,7 @@
       };
       block.card.addEventListener('input', update);
       update();
-      block.price = el('input', { type: 'text', inputMode: 'decimal', placeholder: 'Prix offre', className: 'cmf-offer' });
+      block.price = el('input', { type: 'text', inputMode: 'decimal', placeholder: 'Offre', className: 'cmf-offer' });
       block.remove = button('✕', () => {
         blocks.splice(blocks.indexOf(block), 1);
         block.node.remove();
@@ -1417,6 +1442,9 @@
       block.cart.title = 'Ajouter l\'annonce de ce vendeur au panier';
       block.cart.setAttribute('aria-label', 'Ajouter au panier');
       block.cartNote = el('span', { className: 'cmf-cart-note' });
+      let noteTimer = 0; // le message flotte sous le bloc, puis s'efface
+      new MutationObserver(() => { clearTimeout(noteTimer); if (block.cartNote.childNodes.length) noteTimer = setTimeout(() => block.cartNote.replaceChildren(), 12000); })
+        .observe(block.cartNote, { childList: true });
       block.card.addEventListener('input', () => { block.cartNote.replaceChildren(); block.cart.disabled = false; });
       block.statusBtns = BLOCK_STATUS.map((key) => {
         const st = STATUS[key];
@@ -1428,13 +1456,16 @@
       });
       const statusRow = el('div', { className: 'cmf-block-btns' }, ...block.statusBtns);
       const thumb = el('img', { className: 'cmf-thumb', alt: '', draggable: false, hidden: true });
-      const showThumb = () => {
-        const src = suggestions.imgs.get(block.card.value.trim());
-        const ok = src && /^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(src);
+      const showThumb = (fetchIfMissing = true) => {
+        const n = block.card.value.trim();
+        const path = suggestions.paths.get(n);
+        const src = suggestions.imgs.get(n) || (path && GM_getValue(`img:${path}`, '')) || '';
+        const ok = isCmImg(src);
         if (ok) thumb.src = src; else thumb.removeAttribute('src');
         thumb.hidden = !ok;
+        if (!ok && path && fetchIfMissing) fetchCardImage(path).then(() => { if (block.card.value.trim() === n) showThumb(false); });
       };
-      block.card.addEventListener('input', showThumb);
+      block.card.addEventListener('input', () => showThumb());
       showThumb();
       block.card.addEventListener('input', () => { block.articleId = suggestions.ids.get(block.card.value.trim()) || ''; refreshStatus(block); });
       block.articleId = suggestions.ids.get(name) || '';
