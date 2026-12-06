@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.24.0
+// @version      1.26.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -171,6 +171,7 @@
 
   // ---------- Stockage des flags ----------
   const getFlag = (id) => GM_getValue(FLAG + id, null);
+  const patchFlag = (id, patch) => { const f = getFlag(id); if (f) GM_setValue(FLAG + id, Object.assign({}, f, patch)); };
   const allFlags = () => GM_listValues().filter((k) => k.startsWith(FLAG)).map((k) => GM_getValue(k)).filter(Boolean);
   // Emplacements cumulables : un état + un bouton prix (offre / non négo / trop cher) + le flag simple.
   // "Demande envoyée" et "Relance" ne se cumulent qu'avec le flag. Le flag a la priorité de couleur la plus faible.
@@ -638,6 +639,7 @@
     if (same) {
       visit.gone = goneSince(snap, offers, isCapped(document));
       visit.since = snap.at;
+      visit.gone.forEach((o) => { if (getFlag(o.id)) patchFlag(o.id, { gone: now, checkedAt: now }); });
     }
     if (same || !snap || isDefaultArrival()) { // nouveaux filtres par défaut : nouveau point de départ
       GM_setValue(key, { sig, at: now, offers });
@@ -1093,13 +1095,57 @@
 
   // Cartes du vendeur : celles suivies chez lui (une par fiche), sinon la dernière consultée
   const MAX_BLOCKS = 6;
+  // Vérifie que les annonces marquées chez un vendeur existent encore (une fois par chargement de page,
+  // une recherche par carte) ; celles qui ont disparu sont retirées des conversations et des annonces marquées
+  const VERIFY_EVERY = 15 * 60 * 1000;
+  const verifiedSellers = new Set();
+  async function verifySeller(seller, game) {
+    const key = `${game}:${seller.toLowerCase()}`;
+    if (!seller || verifiedSellers.has(key)) return;
+    verifiedSellers.add(key);
+    const now = Date.now();
+    const onPage = new Set([...document.querySelectorAll('.article-row')].map((r) => r.id.replace(/\D/g, '')));
+    const todo = allFlags().filter((f) => !f.gone && f.product && f.product.startsWith(`/${game}/`) && (f.seller || '').toLowerCase() === seller.toLowerCase());
+    todo.filter((f) => onPage.has(f.id)).forEach((f) => patchFlag(f.id, { checkedAt: now }));
+    const groups = new Map();
+    todo.filter((f) => !onPage.has(f.id) && !(f.checkedAt && now - f.checkedAt < VERIFY_EVERY)).forEach((f) => {
+      const q = baseName(cardName(f));
+      if (!groups.has(q)) groups.set(q, []);
+      groups.get(q).push(f);
+    });
+    let changed = false;
+    try {
+      for (const [q, list] of groups) {
+        const found = new Set();
+        for (let page = 1; page <= 6; page += 1) {
+          const doc = await fetchSellerPage(sellerUrl(seller, game, { name: q, lang: 0, cond: 0, page }));
+          const rows = sellerOffers(doc);
+          rows.forEach((r) => found.add(r.id));
+          if (list.every((f) => found.has(f.id)) || page >= pageCount(doc, rows.length)) break;
+          await pause(300);
+        }
+        list.forEach((f) => {
+          if (found.has(f.id)) patchFlag(f.id, { checkedAt: Date.now(), gone: null });
+          else { patchFlag(f.id, { gone: Date.now(), checkedAt: Date.now() }); changed = true; }
+        });
+        await pause(400);
+      }
+    } catch (e) {
+      // bloqué ou erreur : on s'arrête là pour cette page
+    }
+    if (changed) {
+      document.querySelectorAll('.cmf-msg').forEach((n) => n.remove()); // la conversation reconstruit ses blocs sans les annonces disparues
+      renderAll();
+    }
+  }
+
   function cardSuggestions(seller) {
     const recent = GM_getValue('recent', []);
     const names = new Map(recent.concat(favorites()).map((c) => [c.path, c.name]));
     const clean = (path) => (path || '').replace(/\/$/, '');
     // Les cartes seulement "non conforme" / "trop cher" passent en dernier
     const rejected = (f) => (statusesOf(f).every((k) => k === 'bad' || k === 'expensive') ? 1 : 0);
-    const mine = allFlags().filter((f) => f.product && (f.seller || '').toLowerCase() === seller.toLowerCase())
+    const mine = allFlags().filter((f) => !f.gone && f.product && (f.seller || '').toLowerCase() === seller.toLowerCase())
       .sort((a, b) => rejected(a) - rejected(b) || b.updatedAt - a.updatedAt);
     const flagged = [];
     mine.forEach((f) => {
@@ -1240,13 +1286,30 @@
         say(found.count ? `${found.count} annonces : ` : 'Aucune annonce : ', el('a', { href: found.url.pathname + found.url.search, target: '_blank', rel: 'noopener', textContent: 'choisir à la main' }));
         return;
       }
+      // Même requête que le bouton panier du site : POST AjaxAction avec idArticle et amount en JSON
       const form = found.row.querySelector('form [name^="idArticle["]').form;
-      const data = new FormData(form);
-      if (!data.get(`amount[${found.id}]`)) data.set(`amount[${found.id}]`, '1');
-      const action = `/${langPrefix()}/${game}/PostGetAction/${form.getAttribute('data-ajax-action')}`;
-      const res = await fetch(action, { method: 'POST', body: new URLSearchParams(data), credentials: 'same-origin' });
+      const token = (form.querySelector('[name="__cmtkn"]') || {}).value;
+      const data = new FormData();
+      data.set('__cmtkn', token);
+      data.set('idArticle', JSON.stringify({ [found.id]: found.id }));
+      data.set('amount', JSON.stringify({ [found.id]: '1' }));
+      const res = await fetch(`/${langPrefix()}/${game}/AjaxAction/${form.getAttribute('data-ajax-action')}`, { method: 'POST', body: data, credentials: 'same-origin' });
+      if (res.status === 403 || res.status === 429) throw Object.assign(new Error('bloqué'), { blocked: true });
       if (!res.ok) throw new Error(`erreur ${res.status}`);
-      say(`✓ Envoyé (${[found.data.cond, found.data.priceText].filter(Boolean).join(' ')}) `, el('a', { href: `/${langPrefix()}/${game}/ShoppingCart`, target: '_blank', rel: 'noopener', textContent: 'Voir le panier' }));
+      const cartLink = el('a', { href: `/${langPrefix()}/${game}/ShoppingCart`, target: '_blank', rel: 'noopener', textContent: 'Voir le panier' });
+      // Vérification : l'article doit apparaître dans le panier
+      let inCart = null;
+      try {
+        const cart = await fetch(`/${langPrefix()}/${game}/ShoppingCart`, { credentials: 'same-origin' });
+        if (cart.ok) inCart = new DOMParser().parseFromString(await cart.text(), 'text/html').querySelector(`[data-article-id="${found.id}"]`) !== null;
+      } catch (e) { inCart = null; }
+      const what = [found.data.cond, found.data.priceText].filter(Boolean).join(' ');
+      if (inCart === false) {
+        block.cart.disabled = false;
+        say(`Envoyé mais absent du panier (${what}) : `, cartLink);
+        return;
+      }
+      say(`${inCart ? '✓ Dans le panier' : '✓ Envoyé'} (${what}) `, cartLink);
     } catch (e) {
       block.cart.disabled = false;
       say(e.blocked ? 'Bloqué par Cardmarket, réessaie plus tard' : `Échec (${e.message})`);
@@ -1300,6 +1363,7 @@
     const area = document.querySelector('textarea[name="textMessage"]');
     if (!area || !area.form) return;
     if (document.querySelector('.cmf-msg')) { widenMessages(); return; }
+    verifySeller(sellerFromPage(), location.pathname.split('/')[2]);
     const suggestions = cardSuggestions(sellerFromPage());
     const cards = el('datalist', { id: 'cmf-cards' }, ...suggestions.all.map((n) => el('option', { value: n })));
     const blocks = []; // { node, card, price, num }
@@ -1375,7 +1439,7 @@
       block.card.addEventListener('input', () => { block.articleId = suggestions.ids.get(block.card.value.trim()) || ''; refreshStatus(block); });
       block.articleId = suggestions.ids.get(name) || '';
       refreshStatus(block);
-      block.node = el('div', { className: 'cmf-block' }, block.num, thumb, block.card, listing, listed, block.price, block.cart, statusRow, block.remove, block.cartNote);
+      block.node = el('div', { className: 'cmf-block' }, block.remove, block.num, thumb, block.card, listing, listed, block.price, block.cart, statusRow, block.cartNote);
       ['focusin', 'click'].forEach((type) => block.node.addEventListener(type, (e) => { if (e.target !== block.remove) select(block); }));
       blocks.push(block);
       add.before(block.node);
@@ -1726,7 +1790,7 @@
   function sellerFlags(flags) {
     const seller = profileSeller().toLowerCase();
     const game = location.pathname.split('/')[2];
-    return flags.filter((f) => (f.seller || '').toLowerCase() === seller && (!f.product || f.product.startsWith(`/${game}/`)))
+    return flags.filter((f) => !f.gone && (f.seller || '').toLowerCase() === seller && (!f.product || f.product.startsWith(`/${game}/`)))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -1764,6 +1828,7 @@
     const p = pageType();
     if (!bar || !p || p.type !== 'seller') return;
     const mine = sellerFlags(flags);
+    if (mine.length) verifySeller(profileSeller(), location.pathname.split('/')[2]);
     if (!mine.length) showMarked = false;
     let toggle = bar.querySelector('.cmf-only-btn');
     if (!toggle) {
@@ -1788,7 +1853,7 @@
     if (!showMarked) return;
     const names = new Map(GM_getValue('recent', []).concat(favorites()).map((c) => [c.path.replace(/\/$/, ''), c.name]));
     box.append(...mine.map((f) => markedRow(f, names, rows.get(f.id))),
-      el('p', { textContent: 'Prix et état : ceux enregistrés au moment du marquage. La liste inclut les annonces masquées par les filtres, sur une autre page, ou vendues.' }));
+      el('p', { textContent: 'Prix et état : ceux enregistrés au moment du marquage. La liste inclut les annonces masquées par les filtres ou sur une autre page ; celles qui ont disparu du catalogue du vendeur en sont retirées.' }));
   }
 
   // Page de profil du vendeur : accès direct à ses annonces marquées
@@ -2015,6 +2080,8 @@
     const rows = [...document.querySelectorAll('.article-row:not(.cmf-ghost)')];
     const visibleIds = new Set(rows.map((r) => r.id.replace(/\D/g, '')));
     const flags = allFlags();
+    // Une annonce de nouveau visible n'est plus disparue
+    flags.forEach((f) => { if (f.gone && visibleIds.has(f.id)) { patchFlag(f.id, { gone: null, checkedAt: Date.now() }); f.gone = null; } });
     rows.forEach((r) => renderRow(r, flags, visibleIds));
     layout();
     renderHome();
