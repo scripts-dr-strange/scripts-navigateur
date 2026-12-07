@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live)
 // @namespace    https://www.cccgrading.com/
-// @version      0.3.15
+// @version      0.3.16
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : boutons colorés selon les règles, message court au-dessus du bouton à la première tentative sur un bouton rouge/orange (un second clic passe). Sans son.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -187,7 +187,7 @@
     return usine ? 9.5 : Infinity;                            // -Usine : 9.5 accepté sur n'importe quel label
   }
   // Règles surface x labels (schéma classique). labels = liste issue de parseLabel.
-  function labelMsgs(s, labels) {
+  function labelMsgs(s, labels, drawn) {
     const msgs = [];
     if (s == null || !labels) return msgs;
     const defects = labels.filter((l) => l.kind === 'defect');
@@ -208,7 +208,7 @@
     defects.forEach((l) => { const m = maxSurface(l); if (m < lim) { lim = m; who = l.text; } });
     if (s > lim) msgs.push('Surface ' + fmt(s) + ' : ' + who + ' impose ' + fmt(lim) + ' maximum.');
     if (plainR1.length > 5 && s >= 9.5) msgs.push('Surface ' + fmt(s) + ' : plus de 5 R1 (' + plainR1.length + ').');
-    if (plainR1.length && !combos.length && defects.length === plainR1.length && plainR1.length <= 4 && s < 9.5) {
+    if (plainR1.length && !drawn && !combos.length && defects.length === plainR1.length && plainR1.length <= 4 && s < 9.5) {
       msgs.push('R1 seules (' + plainR1.length + ') : la surface ne peut pas être inférieure à 9,5.');
     }
     const eff = (l) => l.sfx.filter((x) => x !== 'bordr').join('+');
@@ -244,7 +244,7 @@
         if (sub.corner === 10 && canvas.corner) msgs.push(canvas.cornerDeep ? 'Coins 10 : tracé border ou label (◜ près d’un coin, D.U.I, Silv.) sur un coin : repositionner pour ne pas toucher le coin.' : SOFT_CORNER_MSG);
         if (sub.side === 10 && canvas.side) msgs.push(canvas.sideFar ? 'Côtés 10 : tracé border ou label (Silv., D.U.I) sur un bord : repositionner pour ne pas toucher le bord.' : SOFT_SIDE_MSG);
         if (sub.surface === 10 && canvas.drawOnCard) msgs.push('Surface 10 : tracé (draw) ou ligne (line) sur la carte.');
-        msgs.push(...labelMsgs(sub.surface, canvas.labels));
+        msgs.push(...labelMsgs(sub.surface, canvas.labels, canvas.drawTool));
       }
       return msgs;
     }
@@ -524,7 +524,7 @@
   function canvasMarks() {
     const rs = reports();
     if (!rs.length) return undefined;
-    const marks = { surface: false, corner: false, side: false, cornerPure: false, sidePure: false, cornerFree: false, sideFar: false, cornerDeep: false, drawOnCard: false, labels: [], dbg: [] };
+    const marks = { surface: false, corner: false, side: false, cornerPure: false, sidePure: false, cornerFree: false, sideFar: false, cornerDeep: false, drawTool: false, drawOnCard: false, labels: [], dbg: [] };
     const note = (c, sd) => {                                  // un élément de coin / de côté (ou les deux : mixte)
       if (c) marks.corner = true;
       if (sd) marks.side = true;
@@ -542,6 +542,7 @@
             if (ok) { const h = borderHits(o, frame); note(h.corner, h.side); if (h.sideFar) marks.sideFar = true; if (h.cornerDeep) marks.cornerDeep = true; } else { marks.corner = true; marks.side = true; marks.sideFar = true; marks.cornerDeep = true; }   // cadre illisible : on ne bloque pas
           } else if (o.type === 'path' || o.type === 'line') {
             marks.surface = true;
+            if (ok && o.type === 'path' && onCard(pathPoints(o), frame)) marks.drawTool = true;   // tracé draw (toute taille) sur la carte
             if (ok) {
               if (o.type === 'path' ? onCard(pathPoints(o), frame) : (() => { const b = o.getBoundingRect(true, true); return onCard([[b.left, b.top], [b.left + b.width, b.top], [b.left, b.top + b.height], [b.left + b.width, b.top + b.height], [b.left + b.width / 2, b.top + b.height / 2]], frame); })()) marks.drawOnCard = true;
             }
