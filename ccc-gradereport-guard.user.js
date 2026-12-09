@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live)
 // @namespace    https://www.cccgrading.com/
-// @version      0.3.16
+// @version      0.3.17
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : boutons colorés selon les règles, message court au-dessus du bouton à la première tentative sur un bouton rouge/orange (un second clic passe). Sans son.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -262,7 +262,8 @@
     } else {                                                   // simplifié « usure »
       const rk = (s) => (st.gr[s].wear in WEAR_RANK ? WEAR_RANK[st.gr[s].wear] : null);
       if (rk('front') == null || rk('back') == null) {
-        msgs.push('Usure recto ET verso à renseigner.');
+        if (rk('front') == null && rk('back') == null) msgs.push("Aucune des 2 usures n'a été cochée (recto et verso).");
+        else msgs.push('Usure ' + (rk('front') == null ? 'recto' : 'verso') + ' non cochée.');
       } else {
         const worst = others.length ? Math.min(...others) : null;
         const top = Math.max(rk('front'), rk('back'));
@@ -548,8 +549,14 @@
             }
           } else if (['text', 'i-text', 'textbox'].indexOf(o.type) >= 0) {
             const l = parseLabel(o.text != null ? o.text : (o.data && o.data.originalText));
-            marks.labels.push(l);
             const dbg = { text: l.text, kind: l.kind, angle: Math.round(o.angle || 0), type: o.type };
+            if (ok && l.kind !== 'paren' && l.kind !== 'edge') {   // label qui touche un coin / un côté ou hors de la carte : plus un défaut de surface
+              const lh = labelHits(o, frame);
+              const rb = o.getBoundingRect(true, true);
+              const outside = !onCard([[rb.left, rb.top], [rb.left + rb.width, rb.top], [rb.left, rb.top + rb.height], [rb.left + rb.width, rb.top + rb.height], [rb.left + rb.width / 2, rb.top + rb.height / 2]], frame);
+              if (lh.corner || lh.side || outside) { dbg.offSurface = true; marks.dbg.push(dbg); return; }
+            }
+            marks.labels.push(l);
             marks.dbg.push(dbg);
             if (l.kind === 'paren') return;
             if (l.kind !== 'edge') { marks.surface = true; return; }   // défaut de surface (ou texte libre)
