@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.37.0
+// @version      1.38.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -2326,10 +2326,14 @@
     const icons = [...row.querySelectorAll('.product-attributes > span.icon')].slice(1);
     const cond = row.querySelector('.article-condition');
     const qty = parseInt(text(row.querySelector('.item-count')), 10);
-    const cam = row.querySelector('.thumbnail-icon');
-    const tip = cam ? cam.getAttribute('data-bs-title') || cam.getAttribute('data-bs-original-title') || cam.getAttribute('title') || '' : '';
-    const photo = (tip.match(/src\s*=\s*["']([^"']+)["']/) || [])[1] || '';
-    return { photo: isCmImg(photo) ? photo : '', condHtml: cond ? cond.outerHTML.slice(0, 1500) : '', extraHtml: icons.map((x) => x.outerHTML.slice(0, 800)), extras: icons.map(iconLabel).filter(Boolean), qty: qty > 0 ? qty : 1 };
+    // Photo du vendeur : <a href=scan><span class="fonticon-camera" title="<img src=...>"> (hors .thumbnail-icon, qui n'est que l'image de la carte)
+    const cam = [...row.querySelectorAll('.fonticon-camera')].find((c) => !c.closest('.thumbnail-icon'));
+    const link = cam && cam.closest('a[href]');
+    const tip = cam ? cam.getAttribute('title') || cam.getAttribute('data-bs-title') || cam.getAttribute('data-bs-original-title') || '' : '';
+    const prev = (tip.match(/src\s*=\s*["']([^"']+)["']/) || [])[1] || (link && link.getAttribute('href')) || '';
+    const full = (link && link.getAttribute('href')) || prev;
+    const photo = isCmImg(prev) && isCmImg(full) ? { src: prev, href: full } : null;
+    return { photo, condHtml: cond ? cond.outerHTML.slice(0, 1500) : '', extraHtml: icons.map((x) => x.outerHTML.slice(0, 800)), extras: icons.map(iconLabel).filter(Boolean), qty: qty > 0 ? qty : 1 };
   }
   const cartButtonHtml = (row) => { const b = row.querySelector('.actions-container button, .actions-container .btn, form button, form .btn'); return b ? b.outerHTML.slice(0, 1500) : ''; };
   // Même prix, état et extras : une seule ligne avec la quantité cumulée. Prix différents : lignes séparées.
@@ -2338,6 +2342,7 @@
     const same = list.find((o) => key(o) === key(offer));
     if (same) {
       same.qty = (same.qty || 1) + (offer.qty || 1);
+      if (!same.photo && offer.photo) same.photo = offer.photo;
       if (offer.id && offer.id !== same.id) same.alts = [...new Set([...(same.alts || []), offer.id, ...(offer.alts || [])])];
     } else list.push(offer);
     list.sort((a, b) => (a.price || 1e9) - (b.price || 1e9));
@@ -2468,19 +2473,19 @@
 
   // Morceau de HTML du site (badge d'état, bouton panier) rendu sans lien ni script
   // Petit appareil photo des annonces, avec aperçu au survol
-  function photoIcon(url) {
-    if (!isCmImg(url)) return null;
-    const span = el('span', { className: 'cmf-photo', title: 'Photo de l\'annonce' }, icon(CAM_ICON));
+  function photoIcon(photo) {
+    if (!photo || !isCmImg(photo.src) || !isCmImg(photo.href)) return null;
+    const link = el('a', { className: 'cmf-photo', href: photo.href, target: '_blank', rel: 'noopener', title: 'Photo du vendeur (nouvel onglet)' }, icon(CAM_ICON));
     let pop = null;
-    span.addEventListener('mouseenter', () => {
-      pop = el('img', { className: 'cmf-photo-pop', src: url, alt: '' });
+    link.addEventListener('mouseenter', () => {
+      pop = el('img', { className: 'cmf-photo-pop', src: photo.src, alt: '' });
       document.body.append(pop);
-      const r = span.getBoundingClientRect();
+      const r = link.getBoundingClientRect();
       pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - 300))}px`;
       pop.style.top = `${r.bottom + 6 > innerHeight - 330 ? Math.max(4, r.top - 326) : r.bottom + 6}px`;
     });
-    span.addEventListener('mouseleave', () => { if (pop) pop.remove(); pop = null; });
-    return span;
+    link.addEventListener('mouseleave', () => { if (pop) pop.remove(); pop = null; });
+    return link;
   }
   function inertNode(html) {
     const n = html && new DOMParser().parseFromString(html, 'text/html').body.firstElementChild;
