@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.38.0
+// @version      1.39.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -861,7 +861,7 @@
   }
 
   function favCard(game, zoneId, f, paused = false) {
-    const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
+    const thumb = hoverPreview(el('img', { alt: '', loading: 'lazy', draggable: false }), () => thumb.getAttribute('src'));
     if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(f.img)) thumb.src = f.img;
     const label = el('span', {}, el('strong', { textContent: f.name }));
     if (f.newCount) {
@@ -1178,7 +1178,7 @@
       el('span', { className: 'cmf-wz-cell7' }, ...[allFlag, copyBtn, ignore].filter(Boolean)));
     const lines = el('div', { className: 'cmf-wz-lines' });
     t.cards.forEach((c) => {
-      const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
+      const thumb = hoverPreview(el('img', { alt: '', loading: 'lazy', draggable: false }), () => thumb.getAttribute('src'));
       if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(c.img || '')) thumb.src = c.img;
       const title = el('a', { className: 'cmf-wz-name', href: opts.cardUrl ? opts.cardUrl(c) : `/${langPrefix()}${c.path}`, target: '_blank', rel: 'noopener', textContent: c.name, title: c.name });
       const cond = el('span', { className: 'cmf-wz-cond' }, inertNode(c.offer.condHtml) || document.createTextNode(c.offer.cond || ''));
@@ -1827,7 +1827,7 @@
         return b;
       });
       const statusRow = el('div', { className: 'cmf-block-btns' }, ...block.statusBtns);
-      const thumb = el('img', { className: 'cmf-thumb', alt: '', draggable: false, hidden: true });
+      const thumb = hoverPreview(el('img', { className: 'cmf-thumb', alt: '', draggable: false, hidden: true }), () => thumb.getAttribute('src'));
       const showThumb = (fetchIfMissing = true) => {
         const n = block.card.value.trim();
         const path = suggestions.paths.get(n);
@@ -2473,19 +2473,27 @@
 
   // Morceau de HTML du site (badge d'état, bouton panier) rendu sans lien ni script
   // Petit appareil photo des annonces, avec aperçu au survol
+  // Aperçu agrandi au survol (miniatures et photos vendeur)
+  function hoverPreview(node, getSrc) {
+    let pop = null;
+    const close = () => { if (pop) pop.remove(); pop = null; };
+    node.addEventListener('mouseenter', () => {
+      const src = getSrc();
+      if (!isCmImg(src)) return;
+      close();
+      pop = el('img', { className: 'cmf-photo-pop', src, alt: '' });
+      document.body.append(pop);
+      const r = node.getBoundingClientRect();
+      pop.style.left = `${Math.max(4, Math.min(r.right + 8, innerWidth - 300))}px`;
+      pop.style.top = `${Math.max(4, Math.min(r.top - 20, innerHeight - 330))}px`;
+    });
+    node.addEventListener('mouseleave', close);
+    node.addEventListener('click', close);
+    return node;
+  }
   function photoIcon(photo) {
     if (!photo || !isCmImg(photo.src) || !isCmImg(photo.href)) return null;
-    const link = el('a', { className: 'cmf-photo', href: photo.href, target: '_blank', rel: 'noopener', title: 'Photo du vendeur (nouvel onglet)' }, icon(CAM_ICON));
-    let pop = null;
-    link.addEventListener('mouseenter', () => {
-      pop = el('img', { className: 'cmf-photo-pop', src: photo.src, alt: '' });
-      document.body.append(pop);
-      const r = link.getBoundingClientRect();
-      pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - 300))}px`;
-      pop.style.top = `${r.bottom + 6 > innerHeight - 330 ? Math.max(4, r.top - 326) : r.bottom + 6}px`;
-    });
-    link.addEventListener('mouseleave', () => { if (pop) pop.remove(); pop = null; });
-    return link;
+    return hoverPreview(el('a', { className: 'cmf-photo', href: photo.href, target: '_blank', rel: 'noopener', title: 'Photo du vendeur (nouvel onglet)' }, icon(CAM_ICON)), () => photo.src);
   }
   function inertNode(html) {
     const n = html && new DOMParser().parseFromString(html, 'text/html').body.firstElementChild;
