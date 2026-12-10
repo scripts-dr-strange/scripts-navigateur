@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.33.0
+// @version      1.34.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -2492,6 +2492,25 @@
     return { cart, group: el('span', { className: 'cmf-block-btns' }, ...btns), note, add, locked };
   }
 
+  // Liste des cartes trouvées, prête à coller : • [Nom](lien vendeur) - NM
+  function foundList(found) {
+    return found.map((c) => {
+      const conds = [...new Set(c.offers.map((o) => o.cond).filter(Boolean))].sort((a, b) => (RANK[a] || 9) - (RANK[b] || 9));
+      return `• [${c.name}](${new URL(c.url, location.origin).href})${conds.length ? ` - ${conds.join(' / ')}` : ''}`;
+    }).join('\n');
+  }
+  async function copyText(textToCopy) {
+    try { await navigator.clipboard.writeText(textToCopy); return true; } catch (e) { /* repli ci-dessous */ }
+    const area = el('textarea', { value: textToCopy });
+    area.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* refusé */ }
+    area.remove();
+    return ok;
+  }
+
   function renderSellerSearch() {
     const messages = document.querySelector('.cmf-msg-cards');
     const onSeller = /^\/[a-z]{2}\/[^/]+\/Users\/[^/]+(\/Offers\/Singles.*)?\/?$/.test(location.pathname);
@@ -2524,7 +2543,14 @@
     if (result) {
       const again = button('↻ Relancer', () => searchSeller(seller, game));
       again.disabled = search.running;
-      body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - ${result.requests ? `${result.requests} requête(s), ` : ''}recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again));
+      const copy = button('Copier la liste', async () => {
+        const ok = await copyText(foundList(result.found));
+        copy.textContent = ok ? 'Copié ✓' : 'Copie impossible';
+        setTimeout(() => { copy.textContent = 'Copier la liste'; }, 2000);
+      });
+      copy.title = 'Copie les cartes trouvées : • [Nom](lien chez le vendeur) - état';
+      copy.disabled = !result.found.length;
+      body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - ${result.requests ? `${result.requests} requête(s), ` : ''}recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again, copy));
       if (result.found.length) {
         // Même présentation que les tuiles du Shopping Wizard (état, extras, quantité, prix, panier, flags)
         const cards = result.found.flatMap((c) => c.offers.map((o) => ({ path: c.path, name: c.name, img: c.img, url: c.url, offer: Object.assign({}, o, { cartHtml: result.cartHtml }) })));
