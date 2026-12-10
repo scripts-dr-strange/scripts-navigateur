@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.36.0
+// @version      1.37.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -397,7 +397,7 @@
     .cmf-msg-cards .cmf-sf{margin-top:0}
     .cmf-msg button.cmf-photos{align-self:flex-start;flex:0 0 auto;background:#2e9e44;border-color:#2e9e44;color:#fff;font-weight:600}
     .cmf-replies,.cmf-block{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));align-items:center;gap:6px}
+    .cmf-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(592px,1fr));align-items:center;gap:6px}
     .cmf-blocks>.cmf-add-row{grid-column:1/-1;display:flex;gap:6px}
     .cmf-block{flex-wrap:nowrap;position:relative;min-width:0;gap:5px}
     .cmf-block>*{flex:0 0 auto}
@@ -421,6 +421,7 @@
     .cmf-msg .cmf-block button.cmf-num{font-weight:600}
     .cmf-msg .cmf-block.cmf-active button.cmf-num{background:#0d5fb3;border-color:#0d5fb3;color:#fff}
     .cmf-msg button.cmf-drop[hidden],.cmf-listed[hidden]{display:none}
+    .cmf-listed-cond{flex:none;display:inline-flex;margin:0!important;pointer-events:none}.cmf-listed-cond[hidden]{display:none}
     .cmf-listed{font-weight:600;font-size:12px;color:#222;white-space:nowrap}
     .cmf-msg input{padding:3px 6px;font-size:12px;border:1px solid #999;border-radius:4px}
     .cmf-msg input.cmf-offer{width:56px;padding:3px 4px}
@@ -1503,31 +1504,32 @@
     const flagged = [];
     mine.forEach((f) => {
       const path = clean(f.product);
-      if (!flagged.some((c) => c.path === path)) flagged.push({ path, name: names.get(path) || cardName(f), price: f.priceText || '', id: f.id });
+      if (!flagged.some((c) => c.path === path)) flagged.push({ path, name: names.get(path) || cardName(f), price: f.priceText || '', cond: f.cond || '', id: f.id });
     });
     // Annonces marquées qui ne sont plus en vente : masquées, mais récupérables d'un clic
     const gone = [];
     allFlags().filter((f) => f.gone && f.product && (f.seller || '').toLowerCase() === seller.toLowerCase()).sort((a, b) => b.updatedAt - a.updatedAt).forEach((f) => {
       const path = clean(f.product);
-      if (!flagged.some((c) => c.path === path) && !gone.some((c) => c.path === path)) gone.push({ path, name: names.get(path) || cardName(f), price: f.priceText || '', id: f.id });
+      if (!flagged.some((c) => c.path === path) && !gone.some((c) => c.path === path)) gone.push({ path, name: names.get(path) || cardName(f), price: f.priceText || '', cond: f.cond || '', id: f.id });
     });
     const seen = recent.filter((r) => (r.sellers || []).includes(seller));
     const cards = flagged.concat(seen, recent, favorites()).filter((c) => c.name);
     const paths = new Map();
     const prices = new Map();
+    const conds = new Map();
     const imgs = new Map();
     const ids = new Map(flagged.concat(gone).map((c) => [c.name, c.id]));
-    gone.forEach((c) => { if (!paths.has(c.name)) paths.set(c.name, c.path); if (c.price && !prices.has(c.name)) prices.set(c.name, c.price); });
+    gone.forEach((c) => { if (!paths.has(c.name)) paths.set(c.name, c.path); if (c.price && !prices.has(c.name)) { prices.set(c.name, c.price); if (c.cond) conds.set(c.name, c.cond); } });
     cards.forEach((c) => {
       if (!paths.has(c.name)) paths.set(c.name, c.path); // la plus probable d'abord
-      if (c.price && !prices.has(c.name)) prices.set(c.name, c.price);
+      if (c.price && !prices.has(c.name)) { prices.set(c.name, c.price); if (c.cond) conds.set(c.name, c.cond); }
     });
     favorites().forEach((f) => { if (f.img && f.name && !imgs.has(f.name)) imgs.set(f.name, f.img); });
     const saved = savedCards(seller);
     saved.forEach((c) => { if (c.path && !paths.has(c.name)) paths.set(c.name, c.path); });
     const shown = flagged.concat(saved.filter((c) => !flagged.some((f) => f.name === c.name || (c.path && f.path === clean(c.path)))));
     const blocks = (shown.length ? shown : seen.slice(0, 1)).map((c) => c.name);
-    return { blocks: blocks.length ? blocks : [''], saved: new Set(saved.map((c) => c.name)), all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids, imgs, gone };
+    return { blocks: blocks.length ? blocks : [''], saved: new Set(saved.map((c) => c.name)), all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, conds, ids, imgs, gone };
   }
 
   function moveTemplate(from, to) {
@@ -1595,7 +1597,7 @@
       const base = form.getBoundingClientRect();
       const margin0 = parseFloat(cards.style.marginLeft) || 0;
       const formLeft = base.left; // le formulaire n'est pas décalé par notre marge
-      const target = Math.min(vw, Math.max(base.width, 3 * 560 + 12 + 100));
+      const target = Math.min(vw, Math.max(base.width, 3 * 592 + 12 + 100));
       const left = Math.max(8, Math.min(formLeft + base.width / 2 - target / 2, vw + 8 - target));
       const margin = `${Math.round(left - formLeft)}px`;
       if (cards.style.width !== `${target}px`) cards.style.width = `${target}px`;
@@ -1773,6 +1775,7 @@
       // Lien vers le listing de la carte ; nom saisi à la main : recherche Cardmarket
       const listing = el('a', { className: 'cmf-listing', target: '_blank', rel: 'noopener', textContent: '↗' });
       const listed = el('span', { className: 'cmf-listed' });
+      const state = el('a', { className: 'cmf-listed-cond' });
       const update = () => {
         const value = block.card.value.trim();
         const path = suggestions.paths.get(value);
@@ -1783,6 +1786,11 @@
         listed.textContent = suggestions.prices.get(value) || '';
         listed.title = 'Prix de l\'annonce suivie chez ce vendeur';
         listed.hidden = !listed.textContent;
+        const cond = (listed.textContent && suggestions.conds.get(value)) || '';
+        state.className = `article-condition cmf-listed-cond${cond ? ` condition-${cond.toLowerCase()}` : ''}`;
+        state.replaceChildren(...(cond ? [el('span', { className: 'badge', textContent: cond })] : []));
+        state.title = 'État de l\'annonce suivie chez ce vendeur';
+        state.hidden = !cond;
       };
       block.card.addEventListener('input', update);
       let saveTimer = 0;
@@ -1834,7 +1842,7 @@
       block.card.addEventListener('input', () => { block.articleId = suggestions.ids.get(block.card.value.trim()) || ''; refreshStatus(block); });
       block.articleId = suggestions.ids.get(name) || '';
       refreshStatus(block);
-      block.node = el('div', { className: 'cmf-block' }, block.remove, block.num, thumb, block.card, listing, listed, block.price, block.cart, statusRow, block.cartNote);
+      block.node = el('div', { className: 'cmf-block' }, block.remove, block.num, thumb, block.card, listing, state, listed, block.price, block.cart, statusRow, block.cartNote);
       ['focusin', 'click'].forEach((type) => block.node.addEventListener(type, (e) => { if (e.target !== block.remove) select(block); }));
       blocks.push(block);
       addRow.before(block.node);
