@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.31.0
+// @version      1.32.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -297,8 +297,8 @@
     .article-row.cmf-ghost>.cmf-side .cmf-note{color:#8a1c14;font-weight:600}
     .cmf-new-pill{display:inline-block;flex:0 0 auto;align-self:center;margin:0 4px;padding:0 5px;border-radius:8px;background:#d6336c;color:#fff;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap}
     .cmf-sf{margin-top:6px;font-size:12px;color:#222}
-    .cmf-sf button{padding:3px 9px;font-size:12px;border:1px solid #b58900;border-radius:4px;background:#fff6cf;color:#222;cursor:pointer}
-    .cmf-sf button:disabled{opacity:.55;cursor:default}
+    .cmf-sf-btn,.cmf-sf-body>p button{padding:3px 9px;font-size:12px;border:1px solid #b58900;border-radius:4px;background:#fff6cf;color:#222;cursor:pointer}
+    .cmf-sf-btn:disabled,.cmf-sf-body>p button:disabled{opacity:.55;cursor:default}
     .cmf-sf-body{max-height:340px;overflow:auto;margin-top:6px}
     .cmf-sf-body p{margin:0 0 4px}
     .cmf-sf-item{display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px solid #d5dfeb}
@@ -334,8 +334,8 @@
     .cmf-wz-rank{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;background:#e5e9ef;color:#222;border:1px solid #9aa5b5}
     .cmf-wz-rank.cmf-first{background:#f0a928;border-color:#c98a10;color:#412402}
     .cmf-wz-seller{font-weight:700;font-size:14px;color:#0b3a6e;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
-    .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn),.cmf-wz select,.cmf-head select{font:inherit;font-size:12px;padding:3px 10px;border:1px solid #c3cad6;border-radius:6px;background:#fff;color:#222;box-shadow:none;background-image:none;cursor:pointer;transition:background .12s,border-color .12s}
-    .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn):hover,.cmf-wz select:hover,.cmf-head select:hover{background:#f1f4f9;border-color:#8fa0b8}
+    .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn),.cmf-sf-tiles button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn),.cmf-wz select,.cmf-head select{font:inherit;font-size:12px;padding:3px 10px;border:1px solid #c3cad6;border-radius:6px;background:#fff;color:#222;box-shadow:none;background-image:none;margin-left:0;cursor:pointer;transition:background .12s,border-color .12s}
+    .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn):hover,.cmf-sf-tiles button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn):hover,.cmf-wz select:hover,.cmf-head select:hover{background:#f1f4f9;border-color:#8fa0b8}
     .cmf-wz button.cmf-wz-stop,.cmf-head button.cmf-wz-stop{background:#b3261e;border-color:#b3261e;color:#fff}
     .cmf-wz-ignore{padding:2px 8px!important;font-size:11px!important;justify-self:start}
     .cmf-wz-more{margin-top:8px}
@@ -343,14 +343,20 @@
     .cmf-wz-who{grid-column:1/3;display:flex;align-items:center;gap:8px;min-width:0}
     .cmf-wz-head .cmf-wz-ignore{grid-column:3/5}
     .cmf-wz-total{text-align:right;font-weight:700;font-size:13px;color:#222;white-space:nowrap}
-    .cmf-wz-allbtn{width:26px;height:26px;margin:0;justify-self:center}
+    .cmf-wz-allbtn{width:26px;height:26px;margin:0!important;padding:0!important;justify-self:center}
     .cmf-wz-allbtn svg{width:17px;height:17px}
     .cmf-wz-head .cmf-wz-allbtn:last-child{justify-self:start;width:22px}
-    .cmf-wz-line{display:grid;grid-template-columns:16px minmax(90px,1fr) 52px 44px 78px 30px auto;align-items:center;column-gap:6px;border-top:1px solid #e3e8ef;padding:2px 0}
+    .cmf-wz-head .cmf-wz-allbtn svg{width:17px;height:17px;flex:0 0 17px}
+    .cmf-wz-line{display:grid;grid-template-columns:16px minmax(90px,1fr) 52px 44px 96px 30px auto;align-items:center;column-gap:6px;border-top:1px solid #e3e8ef;padding:2px 0}
     .cmf-wz-line>img{width:14px;height:20px;object-fit:cover;border-radius:2px;background:#e5e9ef}
     .cmf-wz-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:#222}
     .cmf-wz-cond{display:flex;justify-content:center}
     .cmf-wz-price{text-align:right;font-weight:700;font-size:14px;color:#222;white-space:nowrap}
+    .cmf-wz-namecell{display:flex;align-items:center;gap:4px;min-width:0}
+    .cmf-wz-addcard{padding:0 6px!important;line-height:18px;font-weight:700}
+    .cmf-wz-qty{font-style:normal;font-weight:600;font-size:11px;color:#fff;background:#6b7a90;border-radius:8px;padding:0 5px;margin-right:5px}
+    .cmf-sf-tiles{overflow-x:auto}
+    .cmf-sf-tiles .cmf-wz-tile{min-width:600px;max-width:760px;border-color:#d9c27a}
     .cmf-wz-extra{display:flex;justify-content:flex-end;gap:2px;min-width:0;overflow:hidden}
     .cmf-wz-line .cmf-block-btns{display:flex;gap:2px;align-items:center}
     .cmf-wz-line .cmf-block-btns .cmf-btn{margin-left:0;padding:0!important;width:22px;height:26px;box-sizing:border-box}
@@ -1028,11 +1034,14 @@
     const tiles = [];
     raw.forEach((byPath, seller) => {
       const cards = [];
+      let total = 0;
+      let count = 0;
       byPath.forEach((entry) => {
-        const offer = entry.offers.find((o) => extraOk(o, filter));
-        if (offer) { offer.cartHtml = cartHtml; cards.push({ path: entry.path, name: entry.name, img: entry.img, offer }); }
+        const ok = entry.offers.filter((o) => extraOk(o, filter)); // une ligne par prix différent
+        ok.forEach((o) => { o.cartHtml = cartHtml; cards.push({ path: entry.path, name: entry.name, img: entry.img, offer: o }); });
+        if (ok.length) { count++; total += ok[0].price || 0; }
       });
-      if (cards.length) tiles.push({ seller, cards, count: cards.length, total: cards.reduce((sum, c) => sum + (c.offer.price || 0), 0) });
+      if (count) tiles.push({ seller, cards, count, total });
     });
     tiles.sort((a, b) => b.count - a.count || a.total - b.total || a.seller.localeCompare(b.seller));
     tiles.forEach((t, i) => { t.rank = i + 1; });
@@ -1040,7 +1049,7 @@
   }
   const wizRefresh = () => { wiz.tiles = wizTiles(wiz.raw, wizExtra, wiz.cartHtml); wiz.shown = 0; };
 
-  const plainOffer = (o) => ({ id: o.id, price: o.price, priceText: o.priceText, cond: o.cond, comment: o.comment, condHtml: o.condHtml, extraHtml: o.extraHtml, extras: o.extras, url: o.url, card: true });
+  const plainOffer = (o) => ({ id: o.id, price: o.price, priceText: o.priceText, cond: o.cond, comment: o.comment, condHtml: o.condHtml, extraHtml: o.extraHtml, extras: o.extras, qty: o.qty, url: o.url, card: true });
   function wizSave(game, raw, cartHtml) {
     GM_setValue(WZ_LAST + game, { cartHtml, raw: [...raw].map(([seller, byPath]) => [seller, [...byPath.values()].map((e) => [e.path, e.name, e.img, e.offers.map(plainOffer)])]) });
     GM_setValue(`${WZ_LAST}at:${game}`, Date.now());
@@ -1073,7 +1082,6 @@
     const raw = state.raw;
     const failed = [];
     const wait = async (ms) => { for (let t = 0; t < ms && !state.cancelled; t += 200) await pause(200); };
-    const label = (x) => x.getAttribute('data-bs-original-title') || x.getAttribute('data-original-title') || x.getAttribute('title') || x.getAttribute('aria-label') || String(x.className).replace(/\s*\bicon\b\s*/, ' ').trim();
     try {
       for (let i = 0; i < cards.length && !state.cancelled; i++) {
         GM_setValue('checkLock', Date.now());
@@ -1089,21 +1097,13 @@
             if (!id || !seller) return;
             const d = readRow(row) || {};
             const input = row.querySelector('form [name^="idArticle["]');
-            const cond = row.querySelector('.article-condition');
-            const cartBtn = row.querySelector('.actions-container button, .actions-container .btn, form button, form .btn');
-            if (cartBtn && !state.cartHtml) state.cartHtml = cartBtn.outerHTML.slice(0, 1500);
-            // Extras (Reverse Holo, Signed, First Edition, Altered...) : les icônes après le drapeau de langue
-            const icons = [...row.querySelectorAll('.product-attributes > span.icon')].slice(1);
-            const offer = { id, price: d.price, priceText: d.priceText, cond: d.cond, comment: d.comment, form: input && input.form,
-              extraHtml: icons.map((x) => x.outerHTML.slice(0, 800)), extras: icons.map(label).filter(Boolean),
-              condHtml: cond ? cond.outerHTML.slice(0, 1500) : '', url: url.pathname + url.search, card: true };
+            const cartHtml = cartButtonHtml(row);
+            if (cartHtml && !state.cartHtml) state.cartHtml = cartHtml;
+            const offer = Object.assign({ id, price: d.price, priceText: d.priceText, cond: d.cond, comment: d.comment, form: input && input.form, url: url.pathname + url.search, card: true }, listingLook(row));
             if (!raw.has(seller)) raw.set(seller, new Map());
             const mine = raw.get(seller);
             if (!mine.has(cards[i].path)) mine.set(cards[i].path, { path: cards[i].path, name: cards[i].name, img: cards[i].img, offers: [] });
-            const list = mine.get(cards[i].path).offers;
-            list.push(offer);
-            list.sort((a, b) => (a.price || 1e9) - (b.price || 1e9));
-            list.length = Math.min(list.length, WZ_KEEP);
+            addListing(mine.get(cards[i].path).offers, offer, WZ_KEEP);
           });
         } catch (e) {
           if (e.blocked) throw e;
@@ -1126,12 +1126,12 @@
     renderAll();
   }
 
-  function wizTile(game, t) {
-    const off = wiz.ignored.has(t.seller);
-    const rank = el('span', { className: `cmf-wz-rank${t.rank === 1 ? ' cmf-first' : ''}`, textContent: String(t.rank), title: `Classement : n°${t.rank} (plus de cartes en commun, puis total le moins cher)` });
+  function wizTile(game, t, opts = {}) {
+    const off = !opts.noIgnore && wiz.ignored.has(t.seller);
+    const rank = opts.noRank ? null : el('span', { className: `cmf-wz-rank${t.rank === 1 ? ' cmf-first' : ''}`, textContent: String(t.rank), title: `Classement : n°${t.rank} (plus de cartes en commun, puis total le moins cher)` });
     const name = el('a', { className: 'cmf-wz-seller', href: `/${langPrefix()}/${game}/Users/${encodeURIComponent(t.seller)}`, target: '_blank', rel: 'noopener', textContent: t.seller, title: `${t.seller} - ${t.count} carte${t.count > 1 ? 's' : ''}` });
-    const ignore = button(off ? 'Réactiver' : 'Ignorer', () => { if (off) wiz.ignored.delete(t.seller); else wiz.ignored.add(t.seller); renderAll(); }, 'cmf-wz-ignore');
-    ignore.title = off ? 'Réactiver ce vendeur' : 'Ignorer ce vendeur (la tuile est grisée)';
+    const ignore = opts.noIgnore ? el('span') : button(off ? 'Réactiver' : 'Ignorer', () => { if (off) wiz.ignored.delete(t.seller); else wiz.ignored.add(t.seller); renderAll(); }, 'cmf-wz-ignore');
+    if (!opts.noIgnore) ignore.title = off ? 'Réactiver ce vendeur' : 'Ignorer ce vendeur (la tuile est grisée)';
     const ctls = [];
     // Une seule ligne d'en-tête, sur les mêmes colonnes que les cartes : les boutons "tout" sont au-dessus des boutons unitaires
     const allCart = button('', async () => {
@@ -1149,19 +1149,22 @@
     allFlag.append(icon(flagPlus()));
     allFlag.title = 'Tout flag : pose le flag sur les annonces de ce vendeur qui n\'ont aucun bouton coché';
     const head = el('div', { className: 'cmf-wz-line cmf-wz-head' },
-      el('span', { className: 'cmf-wz-who' }, rank, name), ignore,
+      el('span', { className: 'cmf-wz-who' }, ...[rank, name].filter(Boolean)), ignore,
       el('span', { className: 'cmf-wz-total', textContent: money(t.total), title: `Total des ${t.count} cartes` }), allCart, allFlag);
     const lines = el('div', { className: 'cmf-wz-lines' });
     t.cards.forEach((c) => {
       const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
       if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(c.img || '')) thumb.src = c.img;
-      const title = el('a', { className: 'cmf-wz-name', href: `/${langPrefix()}${c.path}`, target: '_blank', rel: 'noopener', textContent: c.name, title: c.name });
+      const title = el('a', { className: 'cmf-wz-name', href: opts.cardUrl ? opts.cardUrl(c) : `/${langPrefix()}${c.path}`, target: '_blank', rel: 'noopener', textContent: c.name, title: c.name });
       const cond = el('span', { className: 'cmf-wz-cond' }, inertNode(c.offer.condHtml) || document.createTextNode(c.offer.cond || ''));
       const extra = el('span', { className: 'cmf-wz-extra' }, ...(c.offer.extraHtml || []).map(inertNode).filter(Boolean));
-      const price = el('span', { className: 'cmf-wz-price', textContent: c.offer.priceText || '', title: c.offer.comment || '' });
+      const price = el('span', { className: 'cmf-wz-price', title: c.offer.comment || '' },
+        ...(c.offer.qty > 1 ? [el('em', { className: 'cmf-wz-qty', textContent: `x${c.offer.qty}`, title: `${c.offer.qty} exemplaires à ce prix` })] : []), c.offer.priceText || '');
       const ctl = offerControls(t.seller, game, c, c.offer, true);
       ctls.push(ctl);
-      lines.append(el('div', { className: 'cmf-wz-line' }, thumb, title, extra, cond, price, ctl.cart, ctl.group, ctl.note));
+      const nameCell = el('span', { className: 'cmf-wz-namecell' }, title);
+      if (opts.addCard) { const add = button('+', () => opts.addCard(c.name, c.path), 'cmf-wz-addcard'); add.title = 'Ajouter cette carte au message'; nameCell.append(add); }
+      lines.append(el('div', { className: 'cmf-wz-line' }, thumb, nameCell, extra, cond, price, ctl.cart, ctl.group, ctl.note));
     });
     return el('div', { className: `cmf-wz-tile${off ? ' cmf-wz-off' : ''}` }, head, lines);
   }
@@ -2256,13 +2259,32 @@
     return doc;
   }
 
+  // Ce que montre une annonce en plus du prix : badge d'état, extras (icônes après la langue), quantité, bouton panier
+  const iconLabel = (x) => x.getAttribute('data-bs-original-title') || x.getAttribute('data-original-title') || x.getAttribute('title') || x.getAttribute('aria-label') || String(x.className).replace(/\s*\bicon\b\s*/, ' ').trim();
+  function listingLook(row) {
+    const icons = [...row.querySelectorAll('.product-attributes > span.icon')].slice(1);
+    const cond = row.querySelector('.article-condition');
+    const qty = parseInt(text(row.querySelector('.item-count')), 10);
+    return { condHtml: cond ? cond.outerHTML.slice(0, 1500) : '', extraHtml: icons.map((x) => x.outerHTML.slice(0, 800)), extras: icons.map(iconLabel).filter(Boolean), qty: qty > 0 ? qty : 1 };
+  }
+  const cartButtonHtml = (row) => { const b = row.querySelector('.actions-container button, .actions-container .btn, form button, form .btn'); return b ? b.outerHTML.slice(0, 1500) : ''; };
+  // Même prix, état et extras : une seule ligne avec la quantité cumulée. Prix différents : lignes séparées.
+  function addListing(list, offer, keep) {
+    const key = (o) => [o.price, o.cond, (o.extras || []).join('+')].join('|');
+    const same = list.find((o) => key(o) === key(offer));
+    if (same) same.qty = (same.qty || 1) + (offer.qty || 1);
+    else list.push(offer);
+    list.sort((a, b) => (a.price || 1e9) - (b.price || 1e9));
+    list.length = Math.min(list.length, keep);
+  }
+
   const sellerOffers = (doc) => [...doc.querySelectorAll('.article-row')].map((row) => {
     const a = row.querySelector('a[href*="/Products/Singles/"]');
     if (!a) return null;
     const d = readRow(row) || {};
     const flag = row.querySelector('.product-attributes > span.icon');
     const language = flag ? flag.getAttribute('title') || flag.getAttribute('data-bs-original-title') || flag.getAttribute('aria-label') || '' : '';
-    return { id: d.id, path: stripLang(new URL(a.getAttribute('href'), location.origin).pathname).replace(/\/$/, ''), cond: d.cond, price: d.price, priceText: d.priceText, comment: d.comment, language };
+    return Object.assign({ id: d.id, path: stripLang(new URL(a.getAttribute('href'), location.origin).pathname).replace(/\/$/, ''), cond: d.cond, price: d.price, priceText: d.priceText, comment: d.comment, language, cartHtml: cartButtonHtml(row) }, listingLook(row));
   }).filter(Boolean);
 
   // "1716 Hits Page 1 of 86" : le dernier nombre est le total de pages, quelle que soit la langue
@@ -2305,7 +2327,7 @@
     const langs = all.some((w) => !w.lang) ? '' : [...new Set(all.map((w) => w.lang))].sort((a, b) => a - b).join(',');
     const cond = all.some((w) => !w.cond || w.cond >= 7) ? 0 : Math.max(...all.map((w) => w.cond));
     const urlFor = (name, page) => sellerUrl(seller, game, { name, lang: langs, cond, page });
-    const result = { at: Date.now(), total: list.length, found: [], unsure: [], complete: false, requests: 0 };
+    const result = { v: 2, at: Date.now(), total: list.length, found: [], unsure: [], complete: false, requests: 0 };
     const seen = new Set();
 
     const collect = (favs, offers, pageUrl) => favs.forEach((f) => {
@@ -2315,7 +2337,8 @@
         let hit = result.found.find((c) => c.path === f.path);
         const url = urlFor(baseName(f.name), 1);
         if (!hit) result.found.push(hit = { path: f.path, name: f.name, img: f.img, url: url.pathname + url.search, offers: [] });
-        if (hit.offers.length < 8) hit.offers.push({ id: o.id, price: o.price, url: pageUrl, cond: o.cond, priceText: o.priceText, comment: o.comment, language: langs.includes(',') || !langs ? o.language : '' });
+        if (o.cartHtml && !result.cartHtml) result.cartHtml = o.cartHtml;
+        addListing(hit.offers, { id: o.id, price: o.price, url: pageUrl, cond: o.cond, priceText: o.priceText, comment: o.comment, condHtml: o.condHtml, extraHtml: o.extraHtml, extras: o.extras, qty: o.qty }, 8);
       });
     });
     const request = async (name, page, label) => {
@@ -2394,6 +2417,7 @@
     return document.importNode(n, true);
   }
 
+  const cartDone = new Set(); // annonces ajoutées au panier pendant cette page, gardées d'un rendu à l'autre
   const offerFlagData = (seller, c, o) => ({ id: o.id, price: o.price, priceText: o.priceText, cond: o.cond, comment: o.comment || '', seller, product: c.path, name: c.name });
 
   // Flags et panier d'une annonce : mêmes boutons que dans les conversations
@@ -2426,6 +2450,7 @@
     const locked = () => cart.classList.contains('cmf-lock');
     const done = (text) => {
       o.inCart = true;
+      cartDone.add(o.id);
       lock(true);
       if (compact) { cart.classList.add('cmf-done'); cart.title = 'Dans le panier'; note.textContent = ''; return; }
       note.replaceChildren(text, el('a', { href: `/${langPrefix()}/${game}/ShoppingCart`, target: '_blank', rel: 'noopener', textContent: 'Voir le panier' }));
@@ -2452,18 +2477,8 @@
       }
     };
     cart.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); add(); });
-    if (o.inCart) done('✓ Dans le panier ');
+    if (o.inCart || cartDone.has(o.id)) done('✓ Dans le panier ');
     return { cart, group: el('span', { className: 'cmf-block-btns' }, ...btns), note, add, locked };
-  }
-
-  // Une annonce trouvée chez le vendeur : état, prix et panier comme sur le listing
-  function offerLine(seller, game, c, o) {
-    const text = [o.cond, o.language, o.priceText, o.comment].filter(Boolean).join(' ');
-    const line = el('div', { className: 'cmf-sf-offer' }, el('span', { className: 'cmf-sf-text', textContent: text, title: text }));
-    if (!o.id) { line.append(el('span', { className: 'cmf-sf-old', textContent: '(relance la recherche pour pouvoir marquer cette annonce)' })); return line; }
-    const ctl = offerControls(seller, game, c, o, false);
-    line.append(ctl.cart, ctl.group, ctl.note);
-    return line;
   }
 
   function renderSellerSearch() {
@@ -2476,7 +2491,7 @@
     const count = followed().filter((f) => f.game === game).length;
     const result = GM_getValue(`${SELLER_FAV}${game}:${seller.toLowerCase()}`, null);
     let box = host.querySelector('.cmf-sf');
-    const marks = result ? result.found.flatMap((c) => c.offers.map((o) => (o.id && statusesOf(getFlag(o.id)).join('+')) || '')) : [];
+    const marks = result ? result.found.flatMap((c) => c.offers.map((o) => [(o.id && statusesOf(getFlag(o.id)).join('+')) || '', cartDone.has(o.id)])) : [];
     const sig = JSON.stringify([count, search, result, !!addCard, marks]);
     if (box && box.dataset.sig === sig) return;
     if (!box) {
@@ -2486,7 +2501,7 @@
     box.dataset.sig = sig;
     const toggle = button(search.open ? '✕ Fermer les favorites' : `★ Quelles favorites a ce vendeur ? (${count} à chercher)`, () => {
       search.open = !search.open;
-      if (search.open && (!result || !result.complete || Date.now() - result.at > SELLER_CACHE)) searchSeller(seller, game);
+      if (search.open && (!result || result.v !== 2 || !result.complete || Date.now() - result.at > SELLER_CACHE)) searchSeller(seller, game);
       renderAll();
     }, 'cmf-sf-btn');
     toggle.disabled = !count;
@@ -2499,16 +2514,13 @@
       const again = button('↻ Relancer', () => searchSeller(seller, game));
       again.disabled = search.running;
       body.append(el('p', {}, `${result.found.length} favorite(s) trouvée(s) sur ${result.total} - ${result.requests ? `${result.requests} requête(s), ` : ''}recherche du ${fmtDate(result.at)}${result.complete || search.running ? '' : ' (incomplète)'} `, again));
-      result.found.forEach((c) => {
-        const thumb = el('img', { alt: '' });
-        if (/^https:\/\/[a-z0-9.-]*cardmarket\.com\//.test(c.img)) thumb.src = c.img;
-        const link = el('a', { href: c.url, target: '_blank', rel: 'noopener', textContent: c.name, title: 'Voir chez ce vendeur (nouvel onglet)' });
-        const item = el('div', { className: 'cmf-sf-item' }, thumb, link, el('span', { className: 'cmf-sf-fill' }));
-        if (messages && addCard) item.append(button('+ Carte', () => addCard(c.name, c.path)));
-        const card = el('div', { className: 'cmf-sf-card' }, item);
-        c.offers.forEach((o) => card.append(offerLine(seller, game, c, o)));
-        body.append(card);
-      });
+      if (result.found.length) {
+        // Même présentation que les tuiles du Shopping Wizard (état, extras, quantité, prix, panier, flags)
+        const cards = result.found.flatMap((c) => c.offers.map((o) => ({ path: c.path, name: c.name, img: c.img, url: c.url, offer: Object.assign({}, o, { cartHtml: result.cartHtml }) })));
+        const tile = { seller, cards, count: result.found.length, total: result.found.reduce((sum, c) => sum + ((c.offers[0] && c.offers[0].price) || 0), 0), rank: 1 };
+        const urls = new Map(result.found.map((c) => [c.path, c.url]));
+        body.append(el('div', { className: 'cmf-sf-tiles' }, wizTile(game, tile, { noRank: true, noIgnore: true, addCard: messages && addCard ? addCard : null, cardUrl: (c) => urls.get(c.path) || `/${langPrefix()}${c.path}` })));
+      }
       if (result.unsure.length) {
         body.append(el('p', {}, 'À vérifier à la main : ', ...result.unsure.map((c) => el('a', { href: c.url, target: '_blank', rel: 'noopener', textContent: `${c.name} ` }))));
       }
