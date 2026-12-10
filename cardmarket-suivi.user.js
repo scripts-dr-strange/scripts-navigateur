@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.34.0
+// @version      1.35.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -1477,6 +1477,10 @@
     }
   }
 
+  // Cartes ajoutées à la main (ou via "+ Carte") dans la conversation avec ce vendeur : elles restent après un rafraîchissement
+  const savedKey = (seller) => `msgcards:${location.pathname.split('/')[2]}:${seller.toLowerCase()}`;
+  const savedCards = (seller) => GM_getValue(savedKey(seller), []).filter((c) => c && c.name);
+
   function cardSuggestions(seller) {
     const recent = GM_getValue('recent', []);
     const names = new Map(recent.concat(favorites()).map((c) => [c.path, c.name]));
@@ -1508,8 +1512,11 @@
       if (c.price && !prices.has(c.name)) prices.set(c.name, c.price);
     });
     favorites().forEach((f) => { if (f.img && f.name && !imgs.has(f.name)) imgs.set(f.name, f.img); });
-    const blocks = (flagged.length ? flagged : seen.slice(0, 1)).map((c) => c.name);
-    return { blocks: blocks.length ? blocks : [''], all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids, imgs, gone };
+    const saved = savedCards(seller);
+    saved.forEach((c) => { if (c.path && !paths.has(c.name)) paths.set(c.name, c.path); });
+    const shown = flagged.concat(saved.filter((c) => !flagged.some((f) => f.name === c.name || (c.path && f.path === clean(c.path)))));
+    const blocks = (shown.length ? shown : seen.slice(0, 1)).map((c) => c.name);
+    return { blocks: blocks.length ? blocks : [''], saved: new Set(saved.map((c) => c.name)), all: [...new Set(flagged.concat(seen, recent).map((c) => c.name))].filter(Boolean), paths, prices, ids, imgs, gone };
   }
 
   function moveTemplate(from, to) {
@@ -1729,8 +1736,19 @@
       x.num.title = `Carte ${i + 1} : les messages pré-rédigés utiliseront cette carte`;
       x.remove.hidden = blocks.length < 2;
     });
+    const seller = sellerFromPage();
+    // Garde (ou retire) le nom de la carte de ce bloc dans la liste enregistrée pour ce vendeur
+    const persist = (block) => {
+      const list = savedCards(seller);
+      const name = block.card.value.trim();
+      const at = list.findIndex((c) => c.name === block.savedName);
+      const entry = { name, path: suggestions.paths.get(name) || '' };
+      if (!name) { if (at >= 0) list.splice(at, 1); } else if (at >= 0) list[at] = entry; else if (!list.some((c) => c.name === name)) list.push(entry);
+      block.savedName = name && list.some((c) => c.name === name) ? name : '';
+      GM_setValue(savedKey(seller), list);
+    };
     const addBlock = (name) => {
-      const block = { suggestions };
+      const block = { suggestions, savedName: suggestions.saved.has(name) ? name : '' };
       block.num = button('', () => select(block), 'cmf-num');
       block.num.title = 'Utiliser cette carte pour les réponses';
       block.card = el('input', { type: 'text', value: name, placeholder: 'Nom de la carte', className: 'cmf-card-name' });
@@ -1750,9 +1768,14 @@
         listed.hidden = !listed.textContent;
       };
       block.card.addEventListener('input', update);
+      let saveTimer = 0;
+      block.card.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { if (block.node && blocks.includes(block)) persist(block); }, 700); });
+      block.card.addEventListener('change', () => { clearTimeout(saveTimer); if (blocks.includes(block)) persist(block); });
       update();
       block.price = el('input', { type: 'text', inputMode: 'decimal', placeholder: 'Offre', className: 'cmf-offer' });
       block.remove = button('✕', () => {
+        block.card.value = '';
+        persist(block);
         blocks.splice(blocks.indexOf(block), 1);
         block.node.remove();
         if (active === block) select(blocks[0]);
@@ -1873,7 +1896,9 @@
       if (path) suggestions.paths.set(name, path);
       const empty = blocks.find((x) => !x.card.value.trim());
       if (empty) { empty.node.remove(); blocks.splice(blocks.indexOf(empty), 1); }
-      select(addBlock(name));
+      const added = addBlock(name);
+      persist(added);
+      select(added);
     };
   }
 
