@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live)
 // @namespace    https://www.cccgrading.com/
-// @version      0.3.17
+// @version      0.3.18
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : boutons colorés selon les règles, message court au-dessus du bouton à la première tentative sur un bouton rouge/orange (un second clic passe). Sans son.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -514,6 +514,18 @@
     const h = zoneHits(pts, frame);
     return { corner: h.corner, side: h.sidePts > 0 };
   }
+  // Points du texte « pur » (pixels réellement dessinés du label, sans le cadre vide de l'objet), en coordonnées de l'éditeur.
+  // null si le rendu n'est pas possible : l'appelant garde alors le comportement d'avant (rectangle).
+  function glyphPts(o) {
+    try {
+      const k = o.toCanvasElement({ multiplier: 1, enableRetinaScaling: false });
+      const r = o.getBoundingRect(true, true);
+      const d = k.getContext('2d').getImageData(0, 0, k.width, k.height).data;
+      const sx = r.width / k.width, sy = r.height / k.height, pts = [];
+      for (let y = 0; y < k.height; y += 2) for (let x = 0; x < k.width; x += 2) if (d[(y * k.width + x) * 4 + 3] > 40) pts.push([r.left + (x + 0.5) * sx, r.top + (y + 0.5) * sy]);
+      return pts.length ? pts : null;
+    } catch (e) { return null; }
+  }
   const isDiagonal = (o) => {                                  // D.U.I en diagonale = tourné ailleurs que ~0/90/180/270 degrés
     const a = (((o.angle || 0) % 90) + 90) % 90;
     return Math.min(a, 90 - a) > 15;
@@ -551,9 +563,14 @@
             const l = parseLabel(o.text != null ? o.text : (o.data && o.data.originalText));
             const dbg = { text: l.text, kind: l.kind, angle: Math.round(o.angle || 0), type: o.type };
             if (ok && l.kind !== 'paren' && l.kind !== 'edge') {   // label qui touche un coin / un côté ou hors de la carte : plus un défaut de surface
-              const lh = labelHits(o, frame);
-              const rb = o.getBoundingRect(true, true);
-              const outside = !onCard([[rb.left, rb.top], [rb.left + rb.width, rb.top], [rb.left, rb.top + rb.height], [rb.left + rb.width, rb.top + rb.height], [rb.left + rb.width / 2, rb.top + rb.height / 2]], frame);
+              const gp = glyphPts(o);
+              let lh, outside;
+              if (gp) { lh = { corner: false, side: false }; outside = gp.some((q) => contourDist(q, frame) >= -2.5); }   // texte pur : touche le contour de la carte (ou le dépasse)
+              else {
+                lh = labelHits(o, frame);
+                const rb = o.getBoundingRect(true, true);
+                outside = !onCard([[rb.left, rb.top], [rb.left + rb.width, rb.top], [rb.left, rb.top + rb.height], [rb.left + rb.width, rb.top + rb.height], [rb.left + rb.width / 2, rb.top + rb.height / 2]], frame);
+              }
               if (lh.corner || lh.side || outside) { dbg.offSurface = true; marks.dbg.push(dbg); return; }
             }
             marks.labels.push(l);
