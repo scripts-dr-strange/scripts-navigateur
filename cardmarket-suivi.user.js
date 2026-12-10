@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.32.0
+// @version      1.33.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -337,16 +337,18 @@
     .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn),.cmf-sf-tiles button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn),.cmf-wz select,.cmf-head select{font:inherit;font-size:12px;padding:3px 10px;border:1px solid #c3cad6;border-radius:6px;background:#fff;color:#222;box-shadow:none;background-image:none;margin-left:0;cursor:pointer;transition:background .12s,border-color .12s}
     .cmf-wz button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn):hover,.cmf-sf-tiles button:not(.cmf-btn):not(.cmf-cart):not(.cmf-cartbtn):hover,.cmf-wz select:hover,.cmf-head select:hover{background:#f1f4f9;border-color:#8fa0b8}
     .cmf-wz button.cmf-wz-stop,.cmf-head button.cmf-wz-stop{background:#b3261e;border-color:#b3261e;color:#fff}
-    .cmf-wz-ignore{padding:2px 8px!important;font-size:11px!important;justify-self:start}
+    .cmf-wz-ignore{padding:2px 8px!important;font-size:11px!important}
     .cmf-wz-more{margin-top:8px}
     .cmf-wz-line.cmf-wz-head{border-top:0;padding:0 0 4px}
     .cmf-wz-who{grid-column:1/3;display:flex;align-items:center;gap:8px;min-width:0}
-    .cmf-wz-head .cmf-wz-ignore{grid-column:3/5}
-    .cmf-wz-total{text-align:right;font-weight:700;font-size:13px;color:#222;white-space:nowrap}
-    .cmf-wz-allbtn{width:26px;height:26px;margin:0!important;padding:0!important;justify-self:center}
-    .cmf-wz-allbtn svg{width:17px;height:17px}
-    .cmf-wz-head .cmf-wz-allbtn:last-child{justify-self:start;width:22px}
-    .cmf-wz-head .cmf-wz-allbtn svg{width:17px;height:17px;flex:0 0 17px}
+    .cmf-wz-total{grid-column:3/6;justify-self:end;text-align:right;font-weight:700;font-size:13px;color:#222;white-space:nowrap}
+    .cmf-wz-head .cmf-wz-allcart{width:26px;height:26px;margin:0!important;padding:0!important;justify-self:center;background:#5b3fb0;border-color:#5b3fb0;color:#fff}
+    .cmf-wz-head .cmf-wz-allflag{width:22px;height:26px;margin:0!important;padding:0!important;background:#5b3fb0;border-color:#5b3fb0;color:#fff;flex:none}
+    .cmf-wz-head .cmf-btn svg{width:15px;height:15px;flex:0 0 15px}
+    .cmf-wz-cell7{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+    .cmf-wz-filters{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;margin:0 0 8px}
+    .cmf-wz-filters label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+    .cmf-head .cmf-wz-filters{flex-basis:100%;margin:0}
     .cmf-wz-line{display:grid;grid-template-columns:16px minmax(90px,1fr) 52px 44px 96px 30px auto;align-items:center;column-gap:6px;border-top:1px solid #e3e8ef;padding:2px 0}
     .cmf-wz-line>img{width:14px;height:20px;object-fit:cover;border-radius:2px;background:#e5e9ef}
     .cmf-wz-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:#222}
@@ -1006,38 +1008,46 @@
   // ---------- Shopping Wizard : vendeurs qui regroupent le plus de cartes cochées ----------
   const wizSel = new Set();
   let wizMode = false; // cases à cocher visibles seulement après un clic sur le bouton
-  let wizExtra = 'all'; // filtre sur les extras : all, none, any, no:<nom>, has:<nom>
+  const WZ_NONE = '*sans-extra';
+  const wizExtraOff = new Set(); // extras décochés (et WZ_NONE pour les annonces sans extra) : exclus
+  const wizCondOff = new Set(); // états décochés : exclus
   let wiz = null; // résultats affichés (les derniers sont aussi gardés dans le stockage)
   const WZ_LAST = 'wizlast:';
   const WZ_WIDTH = 610;
   const WZ_KEEP = 6; // annonces gardées par vendeur et par carte (les moins chères)
-  const cartPlus = () => `${CART_ICON} M9 0.5v4 M7 2.5h4 M16 0.5v4 M14 2.5h4`;
-  const flagPlus = () => `${STATUS.mark.icon} M12 16.5v5 M9.5 19h5 M18.5 15v5 M16 17.5h5`;
   const money = (n) => `${n.toFixed(2).replace('.', ',')} €`;
   const wizLastAt = (game) => GM_getValue(`${WZ_LAST}at:${game}`, 0);
-  const wizSig = () => (wiz ? [wiz.busy, wiz.status, wiz.min, wiz.shown, wizExtra, [...wiz.ignored], wiz.tiles.map((t) => [t.seller, t.cards.map((c) => [(c.offer.id && statusesOf(getFlag(c.offer.id)).join('+')) || '', !!c.offer.inCart])])] : 0);
+  const wizSig = () => (wiz ? [wiz.busy, wiz.status, wiz.min, wiz.shown, [...wizExtraOff], [...wizCondOff], [...wiz.ignored], wiz.tiles.map((t) => [t.seller, t.cards.map((c) => [(c.offer.id && statusesOf(getFlag(c.offer.id)).join('+')) || '', !!c.offer.inCart])])] : 0);
 
-  const extraOk = (o, filter) => {
-    const extras = o.extras || [];
-    if (filter === 'none') return !extras.length;
-    if (filter === 'any') return extras.length > 0;
-    if (filter.startsWith('no:')) return !extras.includes(filter.slice(3));
-    if (filter.startsWith('has:')) return extras.includes(filter.slice(4));
-    return true;
+  const extraOk = (o) => {
+    const ex = o.extras || [];
+    return (ex.length ? ex.every((n) => !wizExtraOff.has(n)) : !wizExtraOff.has(WZ_NONE)) && !wizCondOff.has(o.cond);
   };
   const extraNames = (raw) => [...new Set([...raw.values()].flatMap((byPath) => [...byPath.values()].flatMap((e) => e.offers.flatMap((o) => o.extras || []))))].sort();
-  const extraOptions = (names) => Object.assign({ all: 'Extras : tous', none: 'Aucun extra', any: 'Avec extra' },
-    ...names.map((n) => ({ [`no:${n}`]: `Sans ${n}`, [`has:${n}`]: `Avec ${n}` })));
+  const condNames = (raw) => [...new Set([...raw.values()].flatMap((byPath) => [...byPath.values()].flatMap((e) => e.offers.map((o) => o.cond))))].filter(Boolean).sort((a, b) => (RANK[a] || 9) - (RANK[b] || 9));
+  const launchConds = () => Object.keys(RANK).filter((c) => RANK[c] <= (Number(settings().cond) || 7));
+
+  // Cases à cocher : décocher "Reverse Holo" exclut ces annonces, décocher "EX" donne une recherche NM only
+  function wizFilterBar(extras, conds, onChange) {
+    const flip = (set, key) => (on) => { if (on) set.delete(key); else set.add(key); onChange(); };
+    const bar = el('span', { className: 'cmf-wz-filters' }, el('b', { textContent: 'Extras :' }),
+      checkbox('Sans extra', !wizExtraOff.has(WZ_NONE), flip(wizExtraOff, WZ_NONE)),
+      ...extras.map((n) => checkbox(n, !wizExtraOff.has(n), flip(wizExtraOff, n))),
+      el('b', { textContent: 'État :' }),
+      ...conds.map((c) => checkbox(c, !wizCondOff.has(c), flip(wizCondOff, c))));
+    bar.title = 'Décoche pour exclure : le classement est recalculé (au lancement, la recherche s\'adapte aussi à l\'état minimum coché)';
+    return bar;
+  }
 
   // Une tuile par vendeur : pour chaque carte, son annonce la moins chère qui passe le filtre d'extras
-  function wizTiles(raw, filter, cartHtml) {
+  function wizTiles(raw, cartHtml) {
     const tiles = [];
     raw.forEach((byPath, seller) => {
       const cards = [];
       let total = 0;
       let count = 0;
       byPath.forEach((entry) => {
-        const ok = entry.offers.filter((o) => extraOk(o, filter)); // une ligne par prix différent
+        const ok = entry.offers.filter((o) => extraOk(o)); // une ligne par prix différent
         ok.forEach((o) => { o.cartHtml = cartHtml; cards.push({ path: entry.path, name: entry.name, img: entry.img, offer: o }); });
         if (ok.length) { count++; total += ok[0].price || 0; }
       });
@@ -1047,7 +1057,7 @@
     tiles.forEach((t, i) => { t.rank = i + 1; });
     return tiles;
   }
-  const wizRefresh = () => { wiz.tiles = wizTiles(wiz.raw, wizExtra, wiz.cartHtml); wiz.shown = 0; };
+  const wizRefresh = () => { wiz.tiles = wizTiles(wiz.raw, wiz.cartHtml); wiz.shown = 0; };
 
   const plainOffer = (o) => ({ id: o.id, price: o.price, priceText: o.priceText, cond: o.cond, comment: o.comment, condHtml: o.condHtml, extraHtml: o.extraHtml, extras: o.extras, qty: o.qty, url: o.url, card: true });
   function wizSave(game, raw, cartHtml) {
@@ -1075,6 +1085,10 @@
     const fail = (status) => { wiz = { busy: false, status, raw: new Map(), tiles: [], ignored: new Set(), min: 2, shown: 0 }; renderAll(); };
     if (cards.length < 2) { fail('Coche au moins 2 cartes favorites.'); return; }
     if (checking || Date.now() - GM_getValue('checkLock', 0) < 20000) { fail('Une vérification est déjà en cours, réessaie dans un instant.'); return; }
+    // État minimum de la requête : le moins exigeant des états cochés, sans dépasser le réglage habituel
+    const base = Number(settings().cond) || 7;
+    const kept = launchConds().filter((c) => !wizCondOff.has(c)).map((c) => RANK[c]);
+    const condLimit = kept.length ? Math.min(base, Math.max(...kept)) : base;
     wizMode = false;
     wiz = { busy: true, status: '', raw: new Map(), tiles: [], ignored: new Set(), min: 2, shown: 0 };
     const state = wiz;
@@ -1090,7 +1104,7 @@
         if (i) await wait(3000 + Math.random() * 3000); // rythme volontairement lent
         if (state.cancelled) break;
         try {
-          const { doc, url } = await fetchFiltered(cards[i]);
+          const { doc, url } = await fetchFiltered(cards[i], condLimit);
           doc.querySelectorAll('.article-row').forEach((row) => {
             const id = (row.id.match(/^(?:articleRow|stockRow)(\d+)$/) || [])[1];
             const seller = text(row.querySelector('.seller-name a'));
@@ -1112,12 +1126,12 @@
       }
       if (state.cancelled) { wiz = null; homeStatus = 'Recherche arrêtée.'; }
       else {
-        state.tiles = wizTiles(raw, wizExtra, state.cartHtml);
+        state.tiles = wizTiles(raw, state.cartHtml);
         state.status = `${state.tiles.filter((t) => t.count >= 2).length} vendeur(s) avec au moins 2 cartes sur ${cards.length}.${failed.length ? ` Échec : ${failed.join(', ')}.` : ''}`;
         wizSave(game, raw, state.cartHtml);
       }
     } catch (e) {
-      state.tiles = wizTiles(raw, wizExtra, state.cartHtml);
+      state.tiles = wizTiles(raw, state.cartHtml);
       state.status = 'Cardmarket a bloqué la recherche : résultats partiels. Ouvre une carte, puis réessaie plus tard.';
     }
     state.busy = false;
@@ -1130,27 +1144,28 @@
     const off = !opts.noIgnore && wiz.ignored.has(t.seller);
     const rank = opts.noRank ? null : el('span', { className: `cmf-wz-rank${t.rank === 1 ? ' cmf-first' : ''}`, textContent: String(t.rank), title: `Classement : n°${t.rank} (plus de cartes en commun, puis total le moins cher)` });
     const name = el('a', { className: 'cmf-wz-seller', href: `/${langPrefix()}/${game}/Users/${encodeURIComponent(t.seller)}`, target: '_blank', rel: 'noopener', textContent: t.seller, title: `${t.seller} - ${t.count} carte${t.count > 1 ? 's' : ''}` });
-    const ignore = opts.noIgnore ? el('span') : button(off ? 'Réactiver' : 'Ignorer', () => { if (off) wiz.ignored.delete(t.seller); else wiz.ignored.add(t.seller); renderAll(); }, 'cmf-wz-ignore');
-    if (!opts.noIgnore) ignore.title = off ? 'Réactiver ce vendeur' : 'Ignorer ce vendeur (la tuile est grisée)';
+    const ignore = opts.noIgnore ? null : button(off ? 'Réactiver ce vendeur' : 'Ignorer ce vendeur', () => { if (off) wiz.ignored.delete(t.seller); else wiz.ignored.add(t.seller); renderAll(); }, 'cmf-wz-ignore');
+    if (ignore) ignore.title = off ? 'Réactiver ce vendeur' : 'Ignorer ce vendeur (la tuile est grisée)';
     const ctls = [];
-    // Une seule ligne d'en-tête, sur les mêmes colonnes que les cartes : les boutons "tout" sont au-dessus des boutons unitaires
+    // Une seule ligne d'en-tête, sur les mêmes colonnes que les cartes : les boutons "tout" (violets) sont au-dessus des boutons unitaires
     const allCart = button('', async () => {
       if (allCart.busy) return;
       allCart.busy = true;
       for (const ctl of ctls) { if (!ctl.locked()) { await ctl.add(); await pause(400); } }
       allCart.busy = false;
-    }, 'cmf-btn cmf-wz-allbtn');
-    allCart.append(icon(cartPlus()));
+    }, 'cmf-btn cmf-wz-allcart');
+    allCart.append(icon(CART_ICON));
     allCart.title = 'Tout ajouter au panier (toutes les annonces de ce vendeur)';
     const allFlag = button('', () => {
       t.cards.forEach((c) => { if (c.offer.id && !statusesOf(getFlag(c.offer.id)).length) setStatuses(offerFlagData(t.seller, c, c.offer), ['mark']); });
       renderAll();
-    }, 'cmf-btn cmf-wz-allbtn');
-    allFlag.append(icon(flagPlus()));
+    }, 'cmf-btn cmf-wz-allflag');
+    allFlag.append(icon(STATUS.mark.icon));
     allFlag.title = 'Tout flag : pose le flag sur les annonces de ce vendeur qui n\'ont aucun bouton coché';
     const head = el('div', { className: 'cmf-wz-line cmf-wz-head' },
-      el('span', { className: 'cmf-wz-who' }, ...[rank, name].filter(Boolean)), ignore,
-      el('span', { className: 'cmf-wz-total', textContent: money(t.total), title: `Total des ${t.count} cartes` }), allCart, allFlag);
+      el('span', { className: 'cmf-wz-who' }, ...[rank, name].filter(Boolean)),
+      el('span', { className: 'cmf-wz-total', textContent: money(t.total), title: `Total des ${t.count} cartes` }), allCart,
+      el('span', { className: 'cmf-wz-cell7' }, ...[allFlag, ignore].filter(Boolean)));
     const lines = el('div', { className: 'cmf-wz-lines' });
     t.cards.forEach((c) => {
       const thumb = el('img', { alt: '', loading: 'lazy', draggable: false });
@@ -1176,14 +1191,12 @@
       el('span', { className: 'cmf-status', textContent: wiz.status }));
     if (wiz.busy) head.append(button('Arrêter la recherche', stopWizard, 'cmf-wz-stop'));
     else {
-      const extra = select(extraOptions(extraNames(wiz.raw)), wizExtra);
-      extra.title = 'Filtrer les annonces selon leurs extras (Reverse Holo, Signed, First Edition, Altered...) : le classement est recalculé';
-      extra.addEventListener('change', () => { wizExtra = extra.value; wizRefresh(); renderAll(); });
       const min = select({ 2: '2 cartes minimum', 3: '3 cartes minimum', 4: '4 cartes minimum', 1: 'Toutes les offres' }, wiz.min);
       min.addEventListener('change', () => { wiz.min = Number(min.value); wiz.shown = 0; renderAll(); });
-      head.append(extra, min, button('Fermer', () => { wiz = null; renderAll(); }));
+      head.append(min, button('Fermer', () => { wiz = null; renderAll(); }));
     }
     section.append(head);
+    if (!wiz.busy) section.append(wizFilterBar(extraNames(wiz.raw), condNames(wiz.raw), () => { wizRefresh(); renderAll(); }));
     const width = (document.querySelector('.cmf-home') || {}).clientWidth || 1200;
     const cols = Math.max(1, Math.floor(width / (WZ_WIDTH + 10)));
     const max = Math.min(24, Math.max(6, cols * 4));
@@ -1210,7 +1223,7 @@
     const stopped = everything.filter((f) => f.paused);
     const zones = zonesOf(game);
     const auto = settings().autoCheck;
-    const sig = JSON.stringify([everything, zones, homeStatus, auto, wantStatus, wantBusy, [...wizSel], wizSig(), wizMode, wizExtra, wizLastAt(game)]);
+    const sig = JSON.stringify([everything, zones, homeStatus, auto, wantStatus, wantBusy, [...wizSel], wizSig(), wizMode, [...wizExtraOff], [...wizCondOff], wizLastAt(game)]);
     let box = main.querySelector('.cmf-home');
     if (box && box.dataset.sig === sig) return;
     if (!box) {
@@ -1239,10 +1252,7 @@
         head.append(button(`Lancer la recherche (${picked})`, () => runWizard(game), 'cmf-wz-go'), button('Annuler', cancelWizardMode),
           button('Tout cocher', () => { list.forEach((f) => wizSel.add(f.path)); renderAll(); }),
           button('Tout décocher', () => { wizSel.clear(); renderAll(); }));
-        const extra = select(extraOptions(GM_getValue('wizextras', [])), wizExtra);
-        extra.title = 'Filtrer les annonces selon leurs extras, par exemple "Sans Reverse Holo" (modifiable ensuite dans les résultats)';
-        extra.addEventListener('change', () => { wizExtra = extra.value; renderAll(); });
-        head.append(extra);
+        head.append(wizFilterBar(GM_getValue('wizextras', []), launchConds(), renderAll));
       } else if (!wiz && wizLastAt(game)) head.append(button(`Montrer les derniers résultats (${fmtDate(wizLastAt(game))})`, () => showLastWizard(game)));
     }
     if (everything.length) {
@@ -1309,12 +1319,13 @@
   }
 
   // Mêmes filtres que ceux appliqués à l'arrivée sur la carte, repli de langue compris
-  async function fetchFiltered(f) {
+  async function fetchFiltered(f, condOverride) {
     const s = settings();
     const url = new URL(`/${langPrefix()}${f.path}`, location.origin);
     let lang = Number(s.lang);
     if (lang) url.searchParams.set('language', lang);
-    if (Number(s.cond) && Number(s.cond) < 7) url.searchParams.set('minCondition', s.cond);
+    const minCond = condOverride != null ? condOverride : Number(s.cond);
+    if (minCond && minCond < 7) url.searchParams.set('minCondition', minCond);
     let doc = await fetchOffers(url);
     const offered = [...doc.querySelectorAll('#FilterForm input[name^="language["]')].map((i) => Number(i.value));
     if (lang && offered.length && !offered.includes(lang)) {
