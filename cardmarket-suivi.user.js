@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.39.0
+// @version      1.39.1
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -2473,22 +2473,27 @@
 
   // Morceau de HTML du site (badge d'état, bouton panier) rendu sans lien ni script
   // Petit appareil photo des annonces, avec aperçu au survol
-  // Aperçu agrandi au survol (miniatures et photos vendeur)
+  // Aperçu agrandi au survol (miniatures et photos vendeur). Un seul aperçu à la fois, fermé par tout événement
+  // qui prouve que la souris n'est plus dessus (le nœud peut être remplacé par un rendu pendant le survol).
+  let hoverPop = null;
+  const closeHover = () => { if (hoverPop) hoverPop.pop.remove(); hoverPop = null; };
+  document.addEventListener('mouseover', (e) => { if (hoverPop && !hoverPop.node.contains(e.target)) closeHover(); }, true);
+  ['wheel', 'keydown', 'mousedown', 'blur', 'visibilitychange'].forEach((ev) => window.addEventListener(ev, closeHover, true));
+  setInterval(() => { if (hoverPop && (!hoverPop.node.isConnected || !hoverPop.node.matches(':hover'))) closeHover(); }, 400);
   function hoverPreview(node, getSrc) {
-    let pop = null;
-    const close = () => { if (pop) pop.remove(); pop = null; };
     node.addEventListener('mouseenter', () => {
       const src = getSrc();
+      closeHover();
       if (!isCmImg(src)) return;
-      close();
-      pop = el('img', { className: 'cmf-photo-pop', src, alt: '' });
+      const pop = el('img', { className: 'cmf-photo-pop', src, alt: '' });
       document.body.append(pop);
+      hoverPop = { node, pop };
       const r = node.getBoundingClientRect();
       pop.style.left = `${Math.max(4, Math.min(r.right + 8, innerWidth - 300))}px`;
       pop.style.top = `${Math.max(4, Math.min(r.top - 20, innerHeight - 330))}px`;
     });
-    node.addEventListener('mouseleave', close);
-    node.addEventListener('click', close);
+    node.addEventListener('mouseleave', closeHover);
+    node.addEventListener('click', closeHover);
     return node;
   }
   function photoIcon(photo) {
