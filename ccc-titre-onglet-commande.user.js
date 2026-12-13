@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Titre onglet commande
 // @namespace    https://www.cccgrading.com/
-// @version      1.4.1
-// @description  Titre d'onglet avec le numéro (et le nom client pour certains utilisateurs) et rond à la couleur du mode de traitement avec logo CCC, ligne à la couleur du statut
+// @version      1.5.0
+// @description  Titre d'onglet avec le numéro (et le nom client pour certains utilisateurs) et rond à la couleur du mode de traitement avec logo CCC, ligne à la couleur du statut, pastille V (commande traitée) ou demi-cercle (en cours)
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
 // @grant        none
@@ -38,6 +38,60 @@
         return couleur && couleur !== 'rgba(0, 0, 0, 0)' ? couleur : null;
     }
 
+    // Avancement des cartes : 'tout' (toutes traitées), 'partiel', ou null (aucune traitée / pas de carte).
+    // Une carte est traitée si elle a un numéro de certification ou si elle est en refus (ligne rouge).
+    function avancementCartes() {
+        const lignes = [...document.querySelectorAll('tr')].filter(tr => tr.querySelector('.card-number'));
+        if (!lignes.length) return null;
+        const entetes = [...document.querySelectorAll('table thead th')].map(th => th.textContent);
+        const iCertif = Math.max(1, entetes.findIndex(t => /certif/i.test(t)));
+        const traitees = lignes.filter(tr =>
+            tr.classList.contains('card-rejected') ||
+            (tr.children[iCertif]?.textContent.trim() || '') !== ''
+        ).length;
+        if (traitees === lignes.length) return 'tout';
+        return traitees > 0 ? 'partiel' : null;
+    }
+
+    // Petite pastille en haut à droite de l'icône (rayon 9 sur 64)
+    function dessinerPastille(ctx, avancement) {
+        const r = 9, cx = 64 - r, cy = r, k = r / 15;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (avancement === 'tout') {
+            // Pastille verte + V blanc
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+            ctx.fillStyle = '#1fa83a';
+            ctx.fill();
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 4.5 * k;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(cx - 6.5 * k, cy + 0.5 * k);
+            ctx.lineTo(cx - 2 * k, cy + 5 * k);
+            ctx.lineTo(cx + 7 * k, cy - 5 * k);
+            ctx.stroke();
+        } else {
+            // Cercle à moitié rempli (en cours)
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+            ctx.fillStyle = '#fff';
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, r - 3 * k, -Math.PI / 2, Math.PI / 2);
+            ctx.closePath();
+            ctx.fillStyle = '#f08a00';
+            ctx.fill();
+            ctx.lineWidth = 2 * k;
+            ctx.strokeStyle = '#f08a00';
+            ctx.beginPath();
+            ctx.arc(cx, cy, r - k, 0, 2 * Math.PI);
+            ctx.stroke();
+        }
+    }
+
     // Icône d'onglet : rond plein de la couleur du mode (indépendant du titre)
     function colorerOnglet() {
         const badge = document.querySelector('fieldset > h4 > span[class*="label-processing-"]');
@@ -70,6 +124,9 @@
         ctx.scale(echelle, echelle);
         ctx.fillStyle = mode === 'super-express' ? '#fff' : '#000';
         ctx.fill(new Path2D(LOGO_CCC));
+
+        const avancement = avancementCartes();
+        if (avancement) dessinerPastille(ctx, avancement);
 
         document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
         const lien = document.createElement('link');
