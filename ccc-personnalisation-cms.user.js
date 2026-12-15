@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -45,8 +45,9 @@
 
     // ======================== STYLES ========================
     (document.head || document.documentElement).append(creer('style', { textContent: `
-        /* Coins arrondis. ":where" : les exceptions qui suivent l'emportent */
-        :where(.btn, .report-tools-button, button[type="submit"], .dataTables_paginate .paginate_button, .form-control, textarea, select,
+        /* Coins arrondis. ":where" : les exceptions qui suivent l'emportent.
+           Barre d'outils bleue du GradeReport laissée telle quelle : ses boutons sont collés */
+        :where(.btn, button[type="submit"]:not(.report-tools-button), .dataTables_paginate .paginate_button, .form-control, textarea, select,
             input:not([type="checkbox"]):not([type="radio"]), .chosen-container .chosen-single, .chosen-container .chosen-choices, .form-image-choose, .report-notation, .report-centering-wrapper) { border-radius: ${ARRONDI} !important; }
         :where(fieldset, form.form) { border-radius: ${ARRONDI_BLOC} !important; }
         .new-navbar .btn { border-radius: 0 !important; }
