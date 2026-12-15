@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.0.0
-// @description  Commentaire CMS sur les clients et les extensions (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, boutons arrondis
+// @version      1.1.0
+// @description  Commentaire CMS sur les clients et les extensions (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
@@ -22,8 +22,9 @@
     'use strict';
 
     // ======================= RÉGLAGES =======================
-    const ARRONDI = '5px';              // coins des boutons
-    const MODELE_EXTENSION = "Défaut(s) d'usine connus:\n• ";   // proposé quand une extension n'a pas encore de commentaire
+    const ARRONDI = '5px';              // coins des boutons, champs et zones du CMS
+    const TITRE_EXTENSION = 'Spécificité série';   // affiché après le jeu et le nom de l'extension
+    const COLONNES = [['Défaut', 'Petit poc (bordure droite)'], ['Autre info ?', 'Recto'], ['Impact', '9.5 à 9 le plus souvent'], ['Fréquence', '30%']];   // titre, exemple
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste du CMS s'affiche quoi qu'il arrive
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
@@ -41,7 +42,24 @@
 
     // ======================== STYLES ========================
     (document.head || document.documentElement).append(creer('style', { textContent: `
-        .btn, .report-tools-button, button[type="submit"], input[type="submit"], .dataTables_paginate .paginate_button { border-radius: ${ARRONDI} !important; }
+        /* Coins arrondis. ":where" : les exceptions qui suivent l'emportent */
+        :where(.btn, .report-tools-button, button[type="submit"], .dataTables_paginate .paginate_button, fieldset, form.form, .form-control, textarea, select,
+            input:not([type="checkbox"]):not([type="radio"]), .chosen-container .chosen-single, .chosen-container .chosen-choices, .form-image-choose, .report-notation, .report-centering-wrapper) { border-radius: ${ARRONDI} !important; }
+        .new-navbar .btn { border-radius: 0 !important; }
+        /* Menus et listes déroulantes : le bas seulement, le haut reste collé à ce qui les ouvre */
+        .chosen-container.chosen-with-drop .chosen-single, .chosen-container.chosen-with-drop .chosen-choices { border-radius: ${ARRONDI} ${ARRONDI} 0 0 !important; }
+        .dropdown-menu, .chosen-container .chosen-drop, .chosen-container .chosen-results { border-radius: 0 0 ${ARRONDI} ${ARRONDI} !important; }
+        .dropdown-menu.ccc-cms-depasse-droite { border-top-right-radius: ${ARRONDI} !important; }
+        .dropdown-menu.ccc-cms-depasse-gauche { border-top-left-radius: ${ARRONDI} !important; }
+        /* Champ suivi d'une unité (€) : arrondi aux extrémités seulement */
+        .input-group > :not(:last-child) { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+        .input-group > :not(:first-child) { border-top-left-radius: 0 !important; border-bottom-left-radius: 0 !important; }
+        .input-group > .input-group-addon:last-child { border-top-right-radius: ${ARRONDI} !important; border-bottom-right-radius: ${ARRONDI} !important; }
+        .input-group > .input-group-addon:first-child { border-top-left-radius: ${ARRONDI} !important; border-bottom-left-radius: ${ARRONDI} !important; }
+        .report-notation-row--final { border-radius: 0 0 4px 4px; }
+        .report-centering-wrapper-resume { border-radius: 0 4px 4px 0; }
+        /* Trait bleu au début des lignes */
+        .dataTable > tbody > tr > td:first-child::before, .table > tbody > tr[id] > td:first-child::before { border-radius: 3px; }
         [class*="label-processing-"][class*="_ultra-express"] { background: #eaff00 !important; color: #222 !important; }
 
         .ccc-cms-squelette table { table-layout: fixed; width: 100%; }
@@ -57,8 +75,8 @@
 
         .ccc-cms-icone { all: unset; box-sizing: border-box; display: inline-block; width: 18px; height: 18px; line-height: 0; color: #3f5066; cursor: pointer; }
         .ccc-cms-icone svg { width: 100%; height: 100%; }
-        .ccc-cms-icone.plein { color: #f08a00; }
-        .ccc-cms-icone:hover, .ccc-cms-icone:focus-visible { color: #c96a00; }
+        .ccc-cms-icone.plein { color: #2f86b5; }
+        .ccc-cms-icone:hover, .ccc-cms-icone:focus-visible { color: #14587f; }
         .ccc-cms-icone.lecture { cursor: help; }
         .ccc-cms-hote { position: relative; }
         .ccc-cms-hote > .ccc-cms-icone { position: absolute; top: 5px; right: 4px; }
@@ -68,17 +86,25 @@
 
         .ccc-cms-zone { display: flow-root; padding-right: 20px; }
         .ccc-cms-zone > strong { display: block; margin: 0 0 4px; }
-        .ccc-cms-zone .vide { font-style: italic; opacity: .6; }
-        .ccc-cms-zone .ccc-cms-onde { width: 45%; margin: 6px 0; }
         .ccc-cms-texte { position: relative; padding: 11px 44px 11px 15px; border-radius: ${ARRONDI}; background: #ff9d2e; color: #222; font-size: 15px; font-weight: 600; line-height: 1.45; text-align: left; overflow-wrap: anywhere; }
         .ccc-cms-texte > .ccc-cms-icone { position: absolute; top: 10px; right: 12px; width: 20px; height: 20px; color: #222; }
         .ccc-cms-texte p { margin: 0; min-height: 1.45em; font: inherit; color: inherit; }
         .ccc-cms-texte p.puce { padding-left: 1.1em; text-indent: -1.1em; }
         .ccc-cms-texte p.puce::before { content: '•'; display: inline-block; width: 1.1em; text-indent: 0; }
-        .ccc-cms-texte.serie { margin: 0 0 18px; background: #ffe6c7; border-left: 5px solid #ff9d2e; font-size: 14px; font-weight: 400; }
+        .ccc-cms-texte.serie { margin: 0 0 18px; background: #e6f1f8; border-left: 5px solid #2f86b5; font-size: 14px; font-weight: 400; }
         .ccc-cms-texte.serie > b { display: block; margin-bottom: 4px; }
 
         .ccc-cms-fiche { margin-top: 24px; }
+        .ccc-cms-grille { display: grid; gap: 6px; margin-bottom: 8px; }
+        .ccc-cms-rang { display: grid; grid-template-columns: 2.3fr 1.2fr 1.8fr 1fr 26px; gap: 6px; align-items: center; }
+        .ccc-cms-rang > b { font-size: 13px; font-weight: 600; }
+        .ccc-cms-rang > input { box-sizing: border-box; width: 100%; min-width: 0; height: 36px; padding: 6px 9px; border: 1px solid #999; border-radius: ${ARRONDI}; background: #fff; color: #222; font-family: inherit; font-size: 14px; }
+        .ccc-cms-rang > input::placeholder, .ccc-cms-libre::placeholder { color: #222; opacity: .35; }
+        .ccc-cms-retirer { all: unset; text-align: center; font-size: 20px; line-height: 1; color: #777; cursor: pointer; }
+        .ccc-cms-retirer:hover, .ccc-cms-retirer:focus-visible { color: #d00000; }
+        .ccc-cms-sous { margin: 16px 0 5px; font-size: 13px; font-weight: 600; }
+        textarea.ccc-cms-libre.ccc-cms-libre { min-height: 90px; }
+        .ccc-cms-pop.large { width: min(960px, 94vw); }
         .ccc-cms-fiche textarea, .ccc-cms-pop textarea { display: block; box-sizing: border-box; width: 100%; min-height: 170px; padding: 10px 12px; border: 1px solid #999; border-radius: ${ARRONDI}; background: #fff; color: #222; font-family: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
         .ccc-cms-pied { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
         .ccc-cms-info { font-size: 13px; }
@@ -100,10 +126,46 @@
     const cleSerie = (jeu, nom) => jeu && nom ? `${cleTexte(jeu)} | ${cleTexte(nom)}` : null;
     const PUCE = /^\s*[-*•](?:\s+|$)/;
 
-    // Texte réellement à enregistrer : sans puces vides à la fin, et rien si le modèle n'a pas été complété
+    // Sans puces vides à la fin
+    const sansPucesVides = t => normaliser(normaliser(t).replace(/(?:(?:^|\n)\s*[-*•]?)+$/, ''));
+
+    // Commentaire d'extension, enregistré en texte lisible dans le Sheets : une ligne "| défaut | info | impact | fréquence |"
+    // par défaut d'usine, puis la saisie libre
+    function decouper(texte) {
+        // Titre proposé par la version 1.0.0
+        const lignes = normaliser(texte).replace(/^Défaut\(s\) d'usine connus\s*:[^\S\n]*\n?/i, '').split('\n'), defauts = [];
+        while (/^\|.*\|$/.test(lignes[0]?.trim())) {
+            const c = lignes.shift().trim().slice(1, -1).split('|').map(x => x.trim());
+            defauts.push(COLONNES.map((_, i) => c[i] || ''));
+        }
+        return { defauts, libre: sansPucesVides(lignes.join('\n')) };
+    }
+
+    function assembler(defauts, libre) {
+        const lignes = defauts.map(d => d.map(x => String(x).replace(/\|/g, '/').replace(/\s+/g, ' ').trim())).filter(d => d.some(Boolean)).map(d => `| ${d.join(' | ')} |`);
+        return [lignes.join('\n'), sansPucesVides(libre)].filter(Boolean).join('\n\n');
+    }
+
+    // "30%" ou "30" -> "30% des cartes" ; un texte libre ("rare") reste tel quel
+    const frequence = f => /^\d[\d\s.,àa-]*%?$/.test(f) ? `${f.replace(/\s*%$/, '')}% des cartes` : /%$/.test(f) ? `${f} des cartes` : f;
+
+    function phrase([defaut, info, impact, freq]) {
+        const joindre = (...x) => x.filter(Boolean).join(' - ');
+        return `• ${[joindre(defaut, info), joindre(impact, freq && frequence(freq))].filter(Boolean).join(' = ')}`;
+    }
+
+    // Texte tel qu'il est montré
+    function texteAffiche(type, texte) {
+        if (type !== 'series') return normaliser(texte);
+        const { defauts, libre } = decouper(texte);
+        return [defauts.map(phrase).join('\n'), libre].filter(Boolean).join(PUCE.test(libre) ? '\n' : '\n\n');
+    }
+
+    // Texte réellement à enregistrer
     function contenuUtile(type, texte) {
-        const t = normaliser(normaliser(texte).replace(/(?:(?:^|\n)\s*[-*•]?)+$/, ''));
-        return type === 'series' && t === normaliser(MODELE_EXTENSION.split('\n')[0]) ? '' : t;
+        if (type !== 'series') return sansPucesVides(texte);
+        const { defauts, libre } = decouper(texte);
+        return assembler(defauts, libre);
     }
 
     // Touche Entrée dans une liste : la puce suit ; sur une puce vide, la liste s'arrête
@@ -147,7 +209,6 @@
     const etat = { erreur: '', lu: 0, enCours: null };
 
     const lireCache = (type, id) => GM_getValue(type, {})[id];
-    const connu = (type, id) => type === 'series' ? GM_getValue('seriesLues', false) : !!lireCache(type, id);
 
     function garderCache(type, id, c) {
         const tout = GM_getValue(type, {});
@@ -168,7 +229,7 @@
                 try { j = JSON.parse(r.responseText); } catch { return ko(new Error("Le Google Sheets des commentaires ne répond pas correctement (vérifier l'adresse et le déploiement).")); }
                 if (j.erreur === 'cle') return ko(new Error("Code d'accès refusé : le ressaisir."));
                 if (j.erreur === 'droits') return ko(new Error("Ce compte du CMS n'est pas autorisé à modifier ce commentaire (onglet Autorisations du Sheets)."));
-                if (j.erreur === 'conflit') return ko(Object.assign(new Error("Ce commentaire vient d'être modifié par quelqu'un d'autre."), { actuel: j.actuel }));
+                if (j.erreur === 'conflit') return ko(Object.assign(new Error("Ce commentaire vient d'être modifié par quelqu'un d'autre."), { actuel: j.actuel, type: demande.type }));
                 if (j.erreur) return ko(new Error(`Google Sheets : ${j.erreur}`));
                 ok(j);
             },
@@ -185,7 +246,6 @@
                 const r = await appeler({ action: 'lire', clients: client ? [client] : [] });
                 GM_setValue('droits', { ...GM_getValue('droits', {}), [cleTexte(utilisateur())]: r.droits });
                 GM_setValue('series', r.series);
-                GM_setValue('seriesLues', true);
                 if (client) garderCache('clients', client, r.clients[client]);
                 etat.erreur = '';
             } catch (e) {
@@ -234,20 +294,18 @@
         hote.classList.toggle('ccc-cms-hote', visible);
         poser(hote, ':scope > .ccc-cms-icone', JSON.stringify([id, c?.texte, c?.le, editeur]),
             () => visible && bouton(bulleSvg(!!c?.texte), `${c?.texte ? 'plein' : ''} ${editeur ? '' : 'lecture'}`,
-                c?.texte ? [c.texte, signature(c)].filter(Boolean).join('\n\n') : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre) : null),
+                c?.texte ? [texteAffiche(type, c.texte), signature(c)].filter(Boolean).join('\n\n') : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre) : null),
             e => hote.append(e));
     }
 
-    function bloc(c, classe, titre, modifier) {
-        const d = creer('div', { className: `ccc-cms-texte ${classe}` });
+    function bloc(type, c, titre, modifier) {
+        const d = creer('div', { className: `ccc-cms-texte ${type === 'series' ? 'serie' : 'client'}` });
         if (titre) d.append(creer('b', { textContent: titre }));
-        for (const l of c.texte.split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
+        for (const l of texteAffiche(type, c.texte).split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
         if (signature(c)) d.dataset.cccCmsBulle = signature(c);
         if (modifier) d.append(bouton(CRAYON, '', 'Modifier le commentaire CMS', modifier));
         return d;
     }
-
-    const texteDepart = (type, c) => c?.texte || (type === 'series' ? MODELE_EXTENSION : '');
 
     function zoneSaisie(texte) {
         const t = creer('textarea', { value: texte });
@@ -261,12 +319,60 @@
         return { t, puces };
     }
 
-    const messageConflit = e => `${e.message} Version actuelle : "${e.actuel?.texte || 'supprimé'}". Enregistrer à nouveau pour la remplacer.`;
+    // Champs de saisie d'un commentaire : texte seul pour un client, tableau des défauts puis texte libre pour une extension
+    function creerSaisie(type) {
+        const { t, puces } = zoneSaisie('');
+        const changement = { avertir: () => {} };
+        t.addEventListener('input', () => changement.avertir());
+        if (type !== 'series') {
+            return { noeuds: [t], puces, changement, lire: () => t.value, charger: x => { t.value = x || ''; }, viser: () => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } };
+        }
+        t.classList.add('ccc-cms-libre');
+        const corps = creer('div', { className: 'ccc-cms-grille' });
+        const rangs = () => [...corps.children], champs = rang => [...rang.querySelectorAll('input')];
+        function ajouter(valeurs = []) {
+            const rang = creer('div', { className: 'ccc-cms-rang' }, ...COLONNES.map(([titre, exemple], i) => {
+                const c = creer('input', { type: 'text', value: valeurs[i] || '', placeholder: `Ex : ${exemple}`, autocomplete: 'off' });
+                c.setAttribute('aria-label', titre);
+                return c;
+            }), creer('button', { type: 'button', className: 'ccc-cms-retirer', textContent: '×', title: 'Retirer cette ligne', onclick: () => {
+                rang.remove();
+                if (!rangs().length) ajouter();
+                changement.avertir();
+            } }));
+            rang.addEventListener('input', () => changement.avertir());
+            // Entrée : case suivante, puis nouvelle ligne (et jamais l'envoi du formulaire du CMS)
+            rang.addEventListener('keydown', e => {
+                if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.isComposing || e.target.tagName !== 'INPUT') return;
+                e.preventDefault();
+                const suivant = champs(rang)[champs(rang).indexOf(e.target) + 1] || champs(rang.nextElementSibling || ajouter())[0];
+                suivant.focus();
+            });
+            corps.append(rang);
+            return rang;
+        }
+        const plus = creer('button', { type: 'button', className: 'btn btn-default', textContent: '+ Ajouter une ligne', onclick: () => champs(ajouter())[0].focus() });
+        return {
+            noeuds: [creer('div', { className: 'ccc-cms-rang', style: 'margin-bottom: 4px' }, ...COLONNES.map(([titre]) => creer('b', { textContent: titre }))), corps, plus,
+                creer('div', { className: 'ccc-cms-sous', textContent: 'Saisie libre' }), t],
+            puces, changement,
+            lire: () => assembler(rangs().map(r => champs(r).map(c => c.value)), t.value),
+            charger: x => {
+                const { defauts, libre } = decouper(x);
+                corps.replaceChildren();
+                (defauts.length ? defauts : [[]]).forEach(d => ajouter(d));
+                t.value = libre || '• ';
+            },
+            viser: () => champs(corps.firstElementChild)[0].focus(),
+        };
+    }
+
+    const messageConflit = e => `${e.message} Version actuelle : "${e.actuel ? texteAffiche(e.type, e.actuel.texte) : 'supprimé'}". Enregistrer à nouveau pour la remplacer.`;
 
     // ======================== POP-UPS ========================
-    function ouvrirPop(titre, contenu, peutFermer = () => true) {
+    function ouvrirPop(titre, contenu, peutFermer = () => true, large = false) {
         document.querySelector('.ccc-cms-voile')?.remove();
-        const voile = creer('div', { className: 'ccc-cms-voile' }, creer('div', { className: 'ccc-cms-pop' }, creer('h3', { textContent: titre }), ...contenu));
+        const voile = creer('div', { className: 'ccc-cms-voile' }, creer('div', { className: `ccc-cms-pop ${large ? 'large' : ''}` }, creer('h3', { textContent: titre }), ...contenu));
         const fermer = () => { voile.remove(); removeEventListener('keydown', clavier, true); };
         // Échap ne doit pas fermer aussi la fenêtre de notation ouverte derrière
         const clavier = e => {
@@ -282,15 +388,16 @@
 
     function ouvrirEditeur(type, id, titre) {
         let c = lireCache(type, id), abandon = false;
-        const { t, puces } = zoneSaisie(texteDepart(type, c));
+        const saisie = creerSaisie(type);
+        saisie.charger(c?.texte);
         const info = creer('span', { className: 'ccc-cms-info' });
         const dire = (m, erreur) => { info.textContent = m; info.classList.toggle('erreur', !!erreur); };
         const valider = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Enregistrer', onclick: async () => {
             if (valider.disabled) return;
-            if (contenuUtile(type, t.value) === contenuUtile(type, c?.texte)) { fermer(); return; }
+            if (contenuUtile(type, saisie.lire()) === contenuUtile(type, c?.texte)) { fermer(); return; }
             valider.disabled = true;
             dire('Enregistrement...');
-            try { await enregistrer(type, id, t.value, c?.le); fermer(); } catch (e) {
+            try { await enregistrer(type, id, saisie.lire(), c?.le); fermer(); } catch (e) {
                 if ('actuel' in e) {
                     c = e.actuel;
                     garderCache(type, id, c);
@@ -301,19 +408,18 @@
             valider.disabled = false;
         } });
         const fermer = ouvrirPop(type === 'clients' ? 'Commentaire CMS - client' : 'Commentaire CMS - extension', [
-            creer('p', { className: 'ccc-cms-aide', textContent: titre }), t,
-            creer('div', { className: 'ccc-cms-pied' }, puces, info, valider),
-            creer('p', { className: 'ccc-cms-aide', style: 'margin: 12px 0 0', textContent: `${c?.texte ? 'Vider le texte puis enregistrer pour supprimer. ' : ''}Cmd + Entrée pour enregistrer.` }),
+            creer('p', { className: 'ccc-cms-aide', textContent: titre }), ...saisie.noeuds,
+            creer('div', { className: 'ccc-cms-pied' }, saisie.puces, info, valider),
+            creer('p', { className: 'ccc-cms-aide', style: 'margin: 12px 0 0', textContent: `${c?.texte ? 'Tout vider puis enregistrer pour supprimer. ' : ''}Cmd + Entrée pour enregistrer.` }),
         ], () => {
-            if (abandon || contenuUtile(type, t.value) === contenuUtile(type, c?.texte)) return true;
+            if (abandon || contenuUtile(type, saisie.lire()) === contenuUtile(type, c?.texte)) return true;
             abandon = true;
             dire('Texte non enregistré : recommencer pour fermer sans enregistrer.', true);
             return false;
-        });
-        t.addEventListener('input', () => { abandon = false; });
-        t.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); valider.click(); } });
-        t.focus();
-        t.setSelectionRange(t.value.length, t.value.length);
+        }, type === 'series');
+        saisie.changement.avertir = () => { abandon = false; };
+        for (const n of saisie.noeuds) n.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); valider.click(); } });
+        saisie.viser();
     }
 
     function configurer() {
@@ -370,15 +476,15 @@
 
         const form = document.querySelector('[name="order[commentCCC]"]')?.form;
         if (form && email) {
-            const c = lireCache('clients', email), editeur = peutEcrire('clients'), lu = connu('clients', email), configure = !!acces();
-            const contenu = () => {
-                if (c?.texte) return bloc(c, 'client', '', editeur ? () => ouvrirEditeur('clients', email, titre) : null);
-                if (!configure) return lienConfigurer();
-                if (lu) return creer('span', { className: 'vide', textContent: 'Aucun' });
-                return etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : creer('span', { className: 'ccc-cms-onde' });
-            };
-            poser(form, ':scope > .ccc-cms-zone', JSON.stringify([c?.texte, c?.le, editeur, configure, lu || etat.erreur]),
-                () => creer('div', { className: 'ccc-cms-zone' }, creer('strong', { textContent: 'Commentaire CMS' }), contenu()), e => form.append(e));
+            const c = lireCache('clients', email), editeur = peutEcrire('clients'), lu = !!c, configure = !!acces();
+            // Aucun commentaire, ou réponse pas encore arrivée : rien n'est affiché
+            const contenu = () => c?.texte ? bloc('clients', c, '', editeur ? () => ouvrirEditeur('clients', email, titre) : null)
+                : !configure ? lienConfigurer()
+                    : !lu && etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : null;
+            poser(form, ':scope > .ccc-cms-zone', JSON.stringify([c?.texte, c?.le, editeur, configure, lu || etat.erreur]), () => {
+                const x = contenu();
+                return x && creer('div', { className: 'ccc-cms-zone' }, creer('strong', { textContent: 'Commentaire CMS' }), x);
+            }, e => form.append(e));
         }
 
         for (const n of document.querySelectorAll('table tr .card-number')) {
@@ -392,7 +498,7 @@
         const entetes = [...(tr.closest('table')?.tHead?.rows[0]?.cells || [])].map(texteDe);
         const [jeu, nom] = [/^(jeu|game)$/i, /^ext\.?$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
         const id = cleSerie(texteDe(jeu), texteDe(nom));
-        return id && { id, cellule: nom, titre: `${texteDe(jeu)} - ${texteDe(nom)}` };
+        return id && { id, cellule: nom, titre: `${texteDe(jeu)} - ${texteDe(nom)} - ${TITRE_EXTENSION}` };
     }
 
     let notationVue = null;
@@ -408,7 +514,7 @@
         const mot = [...zone.querySelectorAll(':scope > .report-subtitle')].find(e => e.compareDocumentPosition(notation) & Node.DOCUMENT_POSITION_FOLLOWING);
         const c = lireCache('series', s.id), editeur = peutEcrire('series');
         poser(zone, ':scope > .ccc-cms-texte', JSON.stringify([s.id, c?.texte, c?.le, editeur]),
-            () => c?.texte && bloc(c, 'serie', s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre) : null), e => (mot || notation).before(e));
+            () => c?.texte && bloc('series', c, s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre) : null), e => (mot || notation).before(e));
         if (!mot) return;
         // Commentaire affiché : son crayon suffit, la bulle "+" disparaît
         if (c?.texte) { mot.querySelector(':scope > .ccc-cms-icone')?.remove(); mot.classList.remove('ccc-cms-hote'); } else poserIcone(mot, 'series', s.id, s.titre);
@@ -441,7 +547,7 @@
         for (const tr of table.tBodies[0].rows) {
             if (!tr.querySelector('a[href*="/extensions/"]')) continue;
             const nom = texteDe(tr.cells[iNom]), id = cleSerie(jeu, nom);
-            if (id) poserIcone(tr.cells[iNom], 'series', id, `${jeu} - ${nom}`);
+            if (id) poserIcone(tr.cells[iNom], 'series', id, `${jeu} - ${nom} - ${TITRE_EXTENSION}`);
         }
     }
 
@@ -451,33 +557,39 @@
         if (!jeu || !form) return;
         fiche ||= construireFiche(form, champNom.defaultValue);
         const c = lireCache('series', fiche.id), editeur = peutEcrire('series');
-        fiche.t.style.display = fiche.pied.style.display = editeur ? '' : 'none';
+        fiche.edition.style.display = editeur ? '' : 'none';
         // Un texte en cours de saisie n'est jamais écrasé par une relecture
-        if (editeur && contenuUtile('series', fiche.t.value) === fiche.initial) {
+        if (editeur && contenuUtile('series', fiche.saisie.lire()) === fiche.initial) {
             const u = contenuUtile('series', c?.texte);
-            if (fiche.initial !== u || !fiche.t.value) fiche.t.value = texteDepart('series', c);
+            if (fiche.initial !== u) fiche.saisie.charger(u);
             Object.assign(fiche, { initial: u, vu: c?.le || 0 });
         }
-        const etiquette = JSON.stringify([editeur, c?.texte, c?.le, !!acces(), connu('series'), etat.erreur]);
+        const etiquette = JSON.stringify([editeur, c?.texte, c?.le, !!acces(), etat.erreur]);
         if (fiche.lecture.dataset.etat === etiquette) return;
         fiche.lecture.dataset.etat = etiquette;
-        fiche.lecture.replaceChildren(...editeur ? [] : [c?.texte ? bloc(c, 'serie', '') : !acces() ? lienConfigurer()
-            : etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur })
-                : creer('span', { className: 'ccc-cms-info', textContent: connu('series') ? 'Aucun' : 'Chargement...' })]);
+        const vue = editeur ? null : c?.texte ? bloc('series', c, fiche.titre) : !acces() ? lienConfigurer()
+            : etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : null;
+        fiche.lecture.replaceChildren(...vue ? [vue] : []);
+        fiche.zone.style.display = editeur || vue ? '' : 'none';
     }
 
     function construireFiche(form, nom) {
-        const { t, puces } = zoneSaisie(''), info = creer('span', { className: 'ccc-cms-info' }), lecture = creer('div');
+        const saisie = creerSaisie('series'), info = creer('span', { className: 'ccc-cms-info' }), lecture = creer('div');
+        saisie.charger('');
         const valider = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Enregistrer le commentaire' });
-        const pied = creer('div', { className: 'ccc-cms-pied' }, puces, info, valider);
-        const f = { id: cleSerie(jeu, nom), t, lecture, pied, initial: '', vu: 0 };
+        const titre = `${jeu} - ${nom} - ${TITRE_EXTENSION}`;
+        const edition = creer('div', {}, creer('label', { className: 'control-label', textContent: 'Commentaire CMS' }),
+            creer('p', { className: 'ccc-cms-aide', textContent: 'Affiché au-dessus de "Notation" pour toutes les cartes de cette extension. S\'enregistre à part du bouton "Valider" ci-dessus.' }),
+            ...saisie.noeuds, creer('div', { className: 'ccc-cms-pied' }, saisie.puces, info, valider));
+        const zone = creer('div', { className: 'ccc-cms-fiche' }, lecture, edition);
+        const f = { id: cleSerie(jeu, nom), titre, saisie, lecture, edition, zone, initial: '', vu: 0 };
         const dire = (m, classe = '') => { info.textContent = m; info.className = `ccc-cms-info ${classe}`; };
-        t.addEventListener('input', () => dire(''));
+        saisie.changement.avertir = () => dire('');
         valider.onclick = async () => {
-            if (contenuUtile('series', t.value) === f.initial) { dire('Aucun changement à enregistrer'); return; }
+            const envoye = contenuUtile('series', saisie.lire());
+            if (envoye === f.initial) { dire('Aucun changement à enregistrer'); return; }
             valider.disabled = true;
             dire('Enregistrement...');
-            const envoye = contenuUtile('series', t.value);
             try {
                 const c = await enregistrer('series', f.id, envoye, f.vu);
                 Object.assign(f, { initial: envoye, vu: c?.le || 0 });
@@ -488,8 +600,7 @@
             }
             valider.disabled = false;
         };
-        form.append(creer('div', { className: 'ccc-cms-fiche' }, creer('label', { className: 'control-label', textContent: 'Commentaire CMS' }),
-            creer('p', { className: 'ccc-cms-aide', textContent: 'Affiché au-dessus de "Notation" pour toutes les cartes de cette extension. S\'enregistre à part du bouton "Valider" ci-dessus.' }), lecture, t, pied));
+        form.append(zone);
         return f;
     }
 
@@ -567,6 +678,23 @@
             entete: e.offsetHeight, filtre: f.offsetHeight, ligne: hauteurs[hauteurs.length >> 1], nombre: Math.min(lignes.length, 50),
         });
     }
+
+    // Menus déroulants : le coin du haut s'arrondit du côté où le menu dépasse de son bouton
+    function arrondirMenu(e) {
+        const menu = e.target.closest?.('.dropdown, li, .btn-group')?.querySelector(':scope > .dropdown-menu'), ouvreur = menu?.parentElement.querySelector(':scope > .dropdown-toggle, :scope > a, :scope > button');
+        if (!ouvreur) return;
+        const mesurer = () => {
+            const m = menu.getBoundingClientRect(), o = ouvreur.getBoundingClientRect(), marge = 3;
+            if (!m.width) return;
+            menu.classList.toggle('ccc-cms-depasse-droite', m.right > o.right + marge);
+            menu.classList.toggle('ccc-cms-depasse-gauche', m.left < o.left - marge);
+        };
+        mesurer();
+        // Menu pas encore ouvert au moment du clic ou du survol
+        requestAnimationFrame(mesurer);
+        setTimeout(mesurer, 60);
+    }
+    for (const t of ['mouseover', 'click', 'focusin']) document.addEventListener(t, arrondirMenu);
 
     // ======================= DÉMARRAGE =======================
     function rendre() {
