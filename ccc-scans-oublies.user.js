@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.4
+// @version      1.3.5
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -765,7 +765,7 @@
                 const c = commandes[l.commande], x = [...l.tr.cells];
                 const mode = creer('td', { className: 'ccc-so-col ccc-so-court' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : '');
                 // Bulle pleine : le commentaire parle d'un scan oublié ; contour vide : autre commentaire
-                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: `ccc-so-com fa fa-comment${/scans?\s+oubli/i.test(c.commentaire) ? '' : ' autre'}` }), c.commentaire));
+                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: `ccc-so-com glyphicon glyphicon-comment${/scans?\s+oubli/i.test(c.commentaire) ? '' : ' autre'}` }), c.commentaire));
                 const fin = celluleDate(c?.fin, false), soudeeLe = celluleDate(l.soudee, true);
                 x[0].after(fin, mode);
                 // Fin de traitement aujourd'hui ou dépassée : date entourée comme les modes de traitement
