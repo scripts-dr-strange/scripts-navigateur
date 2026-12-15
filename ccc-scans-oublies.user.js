@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.1
+// @version      1.3.2
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -295,8 +295,8 @@
         .ccc-so-table > tbody td.ccc-so-court { white-space: nowrap; }
         [data-ccc-bulle] { cursor: help; }
         .ccc-so-op { display: inline-block; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
-        .ccc-so-com { margin-left: 8px; font-size: 17px; vertical-align: middle; top: 0 !important; color: #2b3c55; }
-        .ccc-so-com.autre { color: #b45309; font-size: 18px; }
+        .ccc-so-com { margin-left: 8px; font-size: 17px; vertical-align: middle; top: 0 !important; color: #111; }
+        .ccc-so-com.autre { font-size: 18px; }
         .ccc-so-rouge .ccc-so-com, .ccc-so-noir .ccc-so-com { color: #fff; }
         tr > td.ccc-so-echue.ccc-so-echue { background: #ff5a5a !important; color: #fff !important; }
         td.ccc-so-echue a { color: #fff !important; }
@@ -760,10 +760,8 @@
                 l.tr.querySelectorAll('.ccc-so-col').forEach(e => e.remove());
                 const c = commandes[l.commande], x = [...l.tr.cells];
                 const mode = creer('td', { className: 'ccc-so-col ccc-so-court' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : '');
-                // Bulle pleine : scan oublié ; contour : autre commentaire ; les deux si le commentaire mélange les deux
-                const com = c?.commentaire || '', bulle = classe => mode.append(avecBulle(creer('span', { className: `ccc-so-com ${classe}` }), com));
-                if (/scans?\s+oubli/i.test(com)) bulle('glyphicon glyphicon-comment');
-                if (com.replace(BLOC, '').split('\n').some(t => t.trim() && !/^\s*scans?\s+oubli/i.test(t))) bulle('autre fa fa-comment-o');
+                // Bulle pleine : le commentaire parle d'un scan oublié ; contour vide : autre commentaire
+                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: `ccc-so-com ${/scans?\s+oubli/i.test(c.commentaire) ? 'glyphicon glyphicon-comment' : 'autre fa fa-comment-o'}` }), c.commentaire));
                 const fin = celluleDate(c?.fin, false), soudeeLe = celluleDate(l.soudee, true);
                 x[0].after(fin, mode);
                 // Fin de traitement aujourd'hui ou dépassée, commande pas encore terminée
