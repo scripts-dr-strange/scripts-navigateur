@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.0
+// @version      1.2.0
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_setClipboard
@@ -27,12 +27,15 @@
     const NB_IMPORTS_LUS = 20;          // imports lus pour savoir quels jours sont couverts
     const NB_IMPORTS_RESUME = 5;        // imports dont les anomalies sont reprises dans la pop-up
     const CACHE_COMMANDE_MIN = 10;      // durée de validité des infos de commande (affichage seulement)
-    const REQUETES_PARALLELES = 4;
+    const REQUETES_PARALLELES = 8;
     const DELAI_MAX_MS = 45000;
+    const ATTENTE_MAX_MS = 20000;       // au-delà, la liste s'affiche même si tout n'est pas chargé
+    const APPEL_ANTICIPE_JOURS = 10;    // au-delà, la feuille Soudure est relue en entier
     const JOURS_SUIVI = 45;             // durée de suivi d'un oubli pour passer son commentaire en "OK"
 
     // =================== LOGIQUE (testée) ===================
     const deux = n => String(n).padStart(2, '0');
+    const heureLocale = d => `${jourDe(d)}T${deux(d.getHours())}:${deux(d.getMinutes())}:${deux(d.getSeconds())}`;
     const jourDe = d => `${d.getFullYear()}-${deux(d.getMonth() + 1)}-${deux(d.getDate())}`;
 
     // "15/12/2026 10:56:25" ou "15/12/2026"
@@ -254,10 +257,21 @@
                 const dt = unsafeWindow.jQuery?.fn?.dataTable;
                 if (!dt || dt.isDataTable(table)) return table;
             }
-            await new Promise(r => setTimeout(r, 200));
+            await new Promise(r => setTimeout(r, 40));
         }
         console.warn('[CCC scans oubliés] tableau introuvable sur cette page');
         return null;
+    }
+
+    // Dès que l'élément existe dans la page, avant même la fin du chargement
+    function attendreElement(selecteur) {
+        return new Promise(ok => {
+            const voir = () => { const e = document.querySelector(selecteur); if (e) { obs.disconnect(); ok(e); } };
+            const obs = new MutationObserver(voir);
+            obs.observe(document, { childList: true, subtree: true });
+            document.addEventListener('DOMContentLoaded', () => { voir(); obs.disconnect(); ok(null); }, { once: true });
+            voir();
+        });
     }
 
     async function enParallele(liste, action) {
@@ -288,6 +302,13 @@
         .ccc-so-legende i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; }
         .ccc-so-barre [hidden] { display: none !important; }
         .ccc-so-info { font-size: 13px; }
+        .ccc-so-barre > .ccc-so-info { flex: 0 0 100%; min-height: 20px; }
+        html.ccc-so-charge #datatable { display: none; }
+        .ccc-so-squelette table { table-layout: fixed; }
+        .ccc-so-squelette td { vertical-align: middle !important; }
+        .ccc-so-squelette i { display: block; height: 11px; border-radius: 6px; background: linear-gradient(90deg, #dfe3e8 25%, #f1f3f6 50%, #dfe3e8 75%) 0 0 / 300% 100%; animation: ccc-so-onde 1.4s linear infinite; }
+        @keyframes ccc-so-onde { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+        @media (prefers-reduced-motion: reduce) { .ccc-so-squelette i { animation: none; } }
         .ccc-so-info.erreur { color: #c00; font-weight: 600; }
         .ccc-so-anomalies { float: right; max-width: 60%; text-align: right; color: #d00000; font-weight: 600; }
         .ccc-so-anomalies.reglee { color: #8a6d00; font-weight: 400; }
@@ -300,7 +321,7 @@
         .ccc-so-pop .pied { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; }
         .ccc-so-pop input { width: 100%; margin: 4px 0 12px; padding: 7px; border: 1px solid #999; }
     `);
-    function ajouterStyle(css) { document.head.append(creer('style', { textContent: css })); }
+    function ajouterStyle(css) { (document.head || document.documentElement).append(creer('style', { textContent: css })); }
 
     // Infobulle immédiate (celle du navigateur met une seconde à apparaître)
     function activerBulles() {
@@ -386,18 +407,26 @@
 
     const avecDate = c => c && { ...c, fin: c.fin ? new Date(c.fin) : null };
 
+    const lecturesEnCours = new Map();
     async function lireCommandes(numeros, frais) {
         const cache = GM_getValue('commandes', {}), res = {};
         await enParallele(numeros, async n => {
             const c = cache[n];
-            if (!frais && c && Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000) { res[n] = c; return; }
-            try { res[n] = extraireCommande(await lirePage(urlCommande(n))); } catch (e) {
+            if (!frais && c && Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000) { res[n] = avecDate(c); return; }
+            if (frais || !lecturesEnCours.has(n)) lecturesEnCours.set(n, lirePage(urlCommande(n)).then(extraireCommande));
+            const lecture = lecturesEnCours.get(n);
+            try { res[n] = avecDate(await lecture); } catch (e) {
                 if (/Session/.test(e.message)) throw e;
                 console.warn('[CCC scans oubliés]', n, e);
-            }
+            } finally { if (lecturesEnCours.get(n) === lecture) lecturesEnCours.delete(n); }
         });
-        GM_setValue('commandes', res);
-        return Object.fromEntries(Object.entries(res).map(([n, c]) => [n, avecDate(c)]));
+        garderCommandes(res);
+        return res;
+    }
+
+    function garderCommandes(commandes) {
+        const tout = { ...GM_getValue('commandes', {}), ...commandes };
+        GM_setValue('commandes', Object.fromEntries(Object.entries(tout).filter(([, c]) => Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000)));
     }
 
     // Le même formulaire que le bouton "Valider", relu juste avant pour ne rien écraser, puis vérifié
@@ -416,11 +445,13 @@
     }
 
     // ---- Horaires de soudure (Apps Script) ----
-    function lireSoudures(commandes) {
+    // ancienne : date de certification la plus ancienne (limite la lecture de la feuille)
+    // depuis : renvoie aussi toutes les commandes soudées depuis cet instant, même non demandées
+    function lireSoudures(commandes, ancienne, depuis) {
         const { url, cle } = GM_getValue('acces', {});
         if (!url || !cle) return Promise.reject(new Error('Accès à la feuille Soudure non configuré sur ce Mac.'));
         return new Promise((ok, ko) => GM_xmlhttpRequest({
-            method: 'POST', url, data: JSON.stringify({ cle, commandes }),
+            method: 'POST', url, data: JSON.stringify({ cle, commandes, ancienne: ancienne && heureLocale(ancienne), depuis: depuis && heureLocale(depuis) }),
             headers: { 'Content-Type': 'text/plain;charset=utf-8' }, anonymous: true, timeout: DELAI_MAX_MS,
             onload: r => {
                 let j;
@@ -498,7 +529,7 @@
     }
 
     // ================= PAGE "SCANS EN ATTENTE" =================
-    function pageScans(table) {
+    async function pageScans() {
         const LEGENDE = {
             rose: ['#ffc9e3', 'Scan oublié'],
             rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'],
@@ -506,6 +537,27 @@
             bleu: ['#cfe6ff', 'Gradée la veille ou +. Pas encore soudée.'],
             blanc: ['#fff', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
         };
+        // La liste du CMS reste cachée derrière une vue d'attente de même forme jusqu'à ce que tout soit prêt
+        const racine = document.documentElement;
+        let squelette, table, enAnalyse = false;
+        racine.classList.add('ccc-so-charge');
+        const devoiler = () => { racine.classList.remove('ccc-so-charge'); squelette?.remove(); squelette = null; };
+        setTimeout(devoiler, ATTENTE_MAX_MS);
+        let avance = anticiper();
+
+        const info = creer('span', { className: 'ccc-so-info', textContent: 'Chargement...' });
+        const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', disabled: true, onclick: analyser });
+        const rappel = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Réafficher le dernier message', hidden: !GM_getValue('dernier', null), onclick: () => afficherResume(GM_getValue('dernier', null)) });
+        const reglage = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Configurer', hidden: true, onclick: () => configurer(actualiser) });
+        const zone = await attendreElement('#datatable');
+        if (zone) {
+            squelette = construireSquelette();
+            zone.before(creer('div', { className: 'ccc-so-barre' }, bouton, rappel, reglage,
+                ...Object.values(LEGENDE).map(([c, t]) => { const i = creer('i'); i.style.background = c; return creer('span', { className: 'ccc-so-legende' }, i, t); }),
+                creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }), info), squelette);
+        }
+        table = await attendreTableau();
+        if (!table || !zone) { devoiler(); return; }
         table.classList.add('ccc-so-table');
         activerBulles();
         // Ligne de filtres vide du CMS : inutile dans un en-tête fixe
@@ -517,16 +569,61 @@
         // Le menu change de hauteur avec une animation
         if (menu) { new ResizeObserver(caler).observe(menu); menu.addEventListener('transitionend', caler); }
         caler();
-        const info = creer('span', { className: 'ccc-so-info' });
-        const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
-        const rappel = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Réafficher le dernier message', hidden: !GM_getValue('dernier', null), onclick: () => afficherResume(GM_getValue('dernier', null)) });
-        const reglage = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Configurer', hidden: true, onclick: () => configurer(actualiser) });
-        (table.closest('.dataTables_wrapper') || table).before(creer('div', { className: 'ccc-so-barre' }, bouton, rappel,
-            ...Object.values(LEGENDE).map(([c, t]) => { const i = creer('i'); i.style.background = c; return creer('span', { className: 'ccc-so-legende' }, i, t); }),
-            creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }), info, reglage));
         GM_registerMenuCommand('Configurer la feuille Soudure', () => configurer(actualiser));
 
-        const dire = (t, erreur) => { info.textContent = t; info.classList.toggle('erreur', !!erreur); };
+        // ---- Vue d'attente : mêmes colonnes, largeurs et hauteurs que le dernier affichage sur ce Mac ----
+        function construireSquelette() {
+            const g = GM_getValue('gabarit', null) || {
+                titres: ['Commande n°', 'Fin trait.', 'Traitement', 'Nº certif.', 'Certifié le', 'Certifié par', 'Soudée le', 'Soudée par', 'Jeu', 'Langue', 'Nom', 'Ext.', 'Code', 'Nº ext.', 'S.1', 'S.2', 'Note finale', 'VD', 'Actions'],
+                largeurs: [], haut: 75, entete: 60, ligne: 52, nombre: 20,
+            };
+            const total = g.largeurs.reduce((a, b) => a + b, 0), vide = [14, 15];
+            const t = creer('table', { className: 'table table-striped table-bordered data-table no-footer dataTable' },
+                creer('colgroup', {}, ...g.titres.map((_, i) => { const c = creer('col'); if (total) c.style.width = `${100 * g.largeurs[i] / total}%`; return c; })),
+                creer('thead', {}, creer('tr', {}, ...g.titres.map(x => creer('th', { textContent: x })))),
+                creer('tbody', {}, ...Array.from({ length: Math.min(g.nombre, 40) }, (_, k) => {
+                    const tr = creer('tr', {}, ...g.titres.map((_, i) => {
+                        const barre = creer('i');
+                        barre.style.width = vide.includes(i) ? '0' : `${55 + (k * 7 + i * 13) % 35}%`;
+                        return creer('td', {}, barre);
+                    }));
+                    tr.style.height = `${g.ligne}px`;
+                    return tr;
+                })));
+            t.tHead.rows[0].style.height = `${g.entete}px`;
+            const d = creer('div', { className: 'ccc-so-squelette' }, t);
+            d.style.paddingTop = `${g.haut}px`;
+            d.setAttribute('aria-busy', 'true');
+            return d;
+        }
+
+        function memoriserGabarit(nombre) {
+            const e = table.tHead.rows[0], lignes = [...table.tBodies[0].rows].filter(tr => tr.id);
+            if (!lignes.length || !e.offsetWidth || !e.querySelector('.ccc-so-col')) return;
+            const hauteurs = lignes.map(tr => tr.offsetHeight).sort((a, b) => a - b);
+            GM_setValue('gabarit', {
+                titres: [...e.cells].map(texteDe), largeurs: [...e.cells].map(c => c.offsetWidth), nombre,
+                haut: Math.round(table.getBoundingClientRect().top - zone.getBoundingClientRect().top), entete: e.offsetHeight, ligne: hauteurs[hauteurs.length >> 1],
+            });
+        }
+
+        // ---- Lectures lancées dès l'ouverture, sans attendre la liste, d'après les commandes de la dernière visite ----
+        function anticiper() {
+            const a = GM_getValue('appel', null), le = Date.now();
+            const valide = a && le - a.le < APPEL_ANTICIPE_JOURS * 864e5;
+            const depuis = valide ? new Date(a.le - 36e5) : null;
+            const r = {
+                le, depuis, numeros: new Set(valide ? a.numeros : []),
+                soudures: valide ? lireSoudures(a.numeros, a.ancienne && new Date(a.ancienne), depuis) : null,
+                commandes: valide ? lireCommandes(a.numeros, false) : null,
+                imports: listerImports().then(lireImports),
+            };
+            // Les erreurs sont traitées au moment où le résultat est utilisé
+            for (const x of [r.soudures, r.commandes, r.imports]) x?.catch(() => {});
+            return r;
+        }
+
+        function dire(t, erreur) { info.textContent = t; info.classList.toggle('erreur', !!erreur); }
         const tableau = () => unsafeWindow.jQuery(table).DataTable();
 
         function lireLignes() {
@@ -543,19 +640,22 @@
         // La page n'affiche que 50 lignes par défaut : on affiche tout, sinon des cartes passent inaperçues
         async function toutAfficher(viderRecherche) {
             const dt = tableau(), debut = Date.now();
-            const complet = () => { const i = dt.page.info(); return i.recordsDisplay <= i.length; };
+            const affichees = () => [...table.tBodies[0].rows].filter(tr => tr.id).length;
+            const complet = () => affichees() >= dt.page.info().recordsDisplay;
             const filtre = () => !!dt.search() || dt.columns().search().toArray().some(Boolean);
             while (!table.tBodies[0].rows.length) {
                 if (Date.now() - debut > DELAI_MAX_MS) throw new Error("La liste des scans ne s'est pas chargée.");
-                await new Promise(r => setTimeout(r, 200));
+                await new Promise(r => setTimeout(r, 40));
             }
+            lireCommandes([...new Set(lireLignes().map(l => l.commande))], false).catch(() => {});
             const vider = viderRecherche && filtre();
             if (complet() && !vider) return;
             await new Promise((ok, ko) => {
                 const limite = setTimeout(() => ko(new Error("La liste complète ne s'est pas chargée.")), DELAI_MAX_MS);
                 dt.one('draw', () => { clearTimeout(limite); ok(); });
                 if (vider) { dt.search(''); dt.columns().search(''); table.tHead.querySelectorAll('input, select').forEach(e => { e.value = ''; }); }
-                dt.page.len(2500).draw();
+                // Longueur déjà demandée (adresse en #length=2500) : le CMS recharge de lui-même
+                if (vider || dt.page.info().length < 2500) dt.page.len(2500).draw();
             });
         }
 
@@ -613,25 +713,59 @@
             }
         }
 
+        // Dernières données connues : tri et recherche se recolorent aussitôt, sans nouvel appel
+        const memoire = { pret: false, commandes: {}, imports: [], verifiees: new Set(), s: { soudures: {}, par: {}, operateurs: {}, derniere: '' } };
+
+        async function chargerSoudures(lignes, numeros, a) {
+            const le = a?.le || Date.now(), dates = lignes.map(l => l.certifiee).filter(Boolean);
+            const ancienne = dates.length ? new Date(Math.min(...dates)) : null;
+            let v;
+            if (a?.soudures) {
+                v = await a.soudures;
+                // Commandes apparues depuis la dernière visite : déjà couvertes par "depuis", sauf si elles ont été gradées avant
+                const trous = numeros.filter(n => !a.numeros.has(n) && (!v.depuis || lignes.some(l => l.commande === n && !(l.certifiee >= a.depuis))));
+                if (trous.length) {
+                    const w = await lireSoudures(trous, ancienne);
+                    v = { ...w, soudures: { ...v.soudures, ...w.soudures }, par: { ...v.par, ...w.par } };
+                }
+            } else v = await lireSoudures(numeros, ancienne);
+            GM_setValue('appel', { numeros, le, ancienne: ancienne && +ancienne });
+            return v;
+        }
+
         async function charger(frais) {
             const lignes = lireLignes(), numeros = [...new Set(lignes.map(l => l.commande))];
-            const soudures = lireSoudures(numeros).then(v => ({ v }), e => ({ e }));
-            const commandes = await lireCommandes(numeros, frais);
-            ajouterColonnes(lignes, commandes);
-            const imports = await lireImports(await listerImports());
+            const a = frais ? null : avance;
+            avance = null;
+            const lireTout = async () => {
+                const deja = (await a?.commandes) || {};
+                return { ...deja, ...await lireCommandes(numeros.filter(n => !deja[n]), frais) };
+            };
+            const [commandes, imports, s] = await Promise.all([
+                lireTout(), a ? a.imports : listerImports().then(lireImports),
+                chargerSoudures(lignes, numeros, a).then(v => ({ v }), e => ({ e })),
+            ]);
             if (!imports.length) throw new Error("Historique des imports vide ou illisible.");
-            const s = await soudures;
-            if (s.e) throw s.e;
-            const maintenant = new Date();
+            Object.assign(memoire, { commandes: { ...memoire.commandes, ...commandes }, imports });
+            if (s.e) { ajouterColonnes(lignes, commandes); throw s.e; }
+            Object.assign(memoire, { s: s.v, verifiees: new Set(numeros), pret: true });
+            appliquer(lignes);
+            return { lignes, commandes: memoire.commandes, imports, operateurs: s.v.operateurs, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
+        }
+
+        // Classe, colore et complète les lignes avec les données en mémoire, d'un seul coup
+        function appliquer(lignes) {
+            const { commandes, imports, s } = memoire, maintenant = new Date();
             for (const l of lignes) {
-                const passages = s.v.soudures[l.commande] || [];
+                const passages = s.soudures[l.commande] || [];
                 Object.assign(l, classer(l, commandes[l.commande], passages, imports, maintenant));
-                if (l.soudee) l.soudeePar = s.v.par?.[l.commande]?.[passages.findIndex(x => +new Date(x) === +l.soudee)];
+                if (l.soudee) l.soudeePar = s.par?.[l.commande]?.[passages.findIndex(x => +new Date(x) === +l.soudee)];
             }
-            ajouterColonnes(lignes, commandes, s.v.operateurs);
+            ajouterColonnes(lignes, commandes, s.operateurs);
             colorer(lignes);
             suivre(lignes, commandes);
-            return { lignes, commandes, imports, operateurs: s.v.operateurs, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
+            const n = e => lignes.filter(l => e.includes(l.etat)).length;
+            dire(`${lignes.length} cartes : ${n(['rose', 'rouge', 'noir'])} oubliées, ${n(['bleu', 'jour'])} pas soudées, ${n(['attente'])} en attente d'import`);
         }
 
         async function listerImports() {
@@ -673,17 +807,19 @@
             if (enCours) { encore = true; return; }
             enCours = true;
             try {
-                dire('Chargement...');
+                if (!memoire.pret) dire('Chargement...');
                 await toutAfficher(false);
                 const { lignes } = await charger(false);
-                const n = e => lignes.filter(l => e.includes(l.etat)).length;
-                dire(`${lignes.length} cartes : ${n(['rose', 'rouge', 'noir'])} oubliées, ${n(['bleu', 'jour'])} pas soudées, ${n(['attente'])} en attente d'import`);
                 reglage.hidden = true;
+                devoiler();
+                memoriserGabarit(lignes.length);
             } catch (e) {
                 dire(e.message, true);
                 reglage.hidden = !/Soudure/.test(e.message);
             } finally {
+                devoiler();
                 enCours = false;
+                bouton.disabled = false;
                 if (encore) { encore = false; if (aColorer()) actualiser(); }
             }
         }
@@ -691,7 +827,7 @@
         async function analyser() {
             if (enCours) { dire('Chargement en cours, réessayer dans quelques secondes.'); return; }
             enCours = true;
-            bouton.disabled = true;
+            enAnalyse = bouton.disabled = true;
             try {
                 dire('Analyse en cours...');
                 await toutAfficher(true);
@@ -721,7 +857,7 @@
                 }
                 suivre(r.lignes, r.commandes);
                 const clos = await cloturer(r.lignes, r.imports, echecs);
-                GM_setValue('commandes', {});
+                garderCommandes(r.commandes);
                 ajouterColonnes(r.lignes, r.commandes, r.operateurs);
                 colorer(r.lignes);
                 resumer(r, parCommande, { nouveaux, remplaces, echecs, clos });
@@ -733,7 +869,7 @@
             } finally {
                 enCours = false;
                 encore = false;
-                bouton.disabled = false;
+                enAnalyse = bouton.disabled = false;
             }
         }
 
@@ -776,19 +912,23 @@
                 creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Fermer', onclick: fermer })]);
         }
 
-        // Recherche, tri ou changement de page : la liste est redessinée, on recolore
-        let minuterie;
+        // Recherche, tri ou changement de page : la liste est redessinée, on recolore avant même l'affichage
         new MutationObserver(() => {
-            if (bouton.disabled) return;
-            clearTimeout(minuterie);
-            minuterie = setTimeout(() => { if (aColorer()) actualiser(); }, 150);
+            if (!aColorer()) return;
+            if (memoire.pret) {
+                const lignes = lireLignes();
+                if (lignes.every(l => memoire.verifiees.has(l.commande) && memoire.commandes[l.commande])) { appliquer(lignes); return; }
+            }
+            if (!enAnalyse) actualiser();
         }).observe(table.tBodies[0], { childList: true });
         actualiser();
     }
 
-    attendreTableau().then(table => {
-        if (!table) return;
-        if (/card-scan-imports/.test(location.pathname)) pageImports(table);
-        else pageScans(table);
+    if (/card-scan-imports/.test(location.pathname)) attendreTableau().then(t => t && pageImports(t));
+    else pageScans().catch(e => {
+        // Quoi qu'il arrive, la liste du CMS reste utilisable
+        document.documentElement.classList.remove('ccc-so-charge');
+        document.querySelector('.ccc-so-squelette')?.remove();
+        console.error('[CCC scans oubliés]', e);
     });
 })();
