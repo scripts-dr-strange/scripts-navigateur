@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Commentaire CMS sur les clients et les extensions (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -22,7 +22,8 @@
     'use strict';
 
     // ======================= RÉGLAGES =======================
-    const ARRONDI = '5px';              // coins des boutons, champs et zones du CMS
+    const ARRONDI = '5px';              // coins des boutons, champs et petites zones
+    const ARRONDI_BLOC = '10px';        // blocs blancs qui les contiennent : plus l'élément est grand, plus l'arrondi doit l'être pour sembler identique
     const TITRE_EXTENSION = 'Spécificité série';   // affiché après le jeu et le nom de l'extension
     const COLONNES = [['Défaut', 'Petit poc (bordure droite)'], ['Autre info ?', 'Recto'], ['Impact', '9.5 à 9 le plus souvent'], ['Fréquence', '30%']];   // titre, exemple
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste du CMS s'affiche quoi qu'il arrive
@@ -43,8 +44,9 @@
     // ======================== STYLES ========================
     (document.head || document.documentElement).append(creer('style', { textContent: `
         /* Coins arrondis. ":where" : les exceptions qui suivent l'emportent */
-        :where(.btn, .report-tools-button, button[type="submit"], .dataTables_paginate .paginate_button, fieldset, form.form, .form-control, textarea, select,
+        :where(.btn, .report-tools-button, button[type="submit"], .dataTables_paginate .paginate_button, .form-control, textarea, select,
             input:not([type="checkbox"]):not([type="radio"]), .chosen-container .chosen-single, .chosen-container .chosen-choices, .form-image-choose, .report-notation, .report-centering-wrapper) { border-radius: ${ARRONDI} !important; }
+        :where(fieldset, form.form) { border-radius: ${ARRONDI_BLOC} !important; }
         .new-navbar .btn { border-radius: 0 !important; }
         /* Menus et listes déroulantes : le bas seulement, le haut reste collé à ce qui les ouvre */
         .chosen-container.chosen-with-drop .chosen-single, .chosen-container.chosen-with-drop .chosen-choices { border-radius: ${ARRONDI} ${ARRONDI} 0 0 !important; }
@@ -113,7 +115,7 @@
         .ccc-cms-aide { margin: 0 0 8px; font-size: 13px; opacity: .75; }
 
         .ccc-cms-voile { position: fixed; inset: 0; background: #0007; z-index: 99990; display: flex; align-items: center; justify-content: center; }
-        .ccc-cms-pop { box-sizing: border-box; background: #fff; color: #222; width: min(640px, 92vw); max-height: 90vh; overflow: auto; border-radius: 6px; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
+        .ccc-cms-pop { box-sizing: border-box; background: #fff; color: #222; width: min(640px, 92vw); max-height: 90vh; overflow: auto; border-radius: ${ARRONDI_BLOC}; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
         .ccc-cms-pop h3 { margin: 0 0 4px; }
         .ccc-cms-pop input { box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid #999; border-radius: ${ARRONDI}; }
         .ccc-cms-bulle { position: fixed; z-index: 99998; max-width: 420px; padding: 8px 11px; border-radius: 5px; background: #222; color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 3px 12px #0005; }
