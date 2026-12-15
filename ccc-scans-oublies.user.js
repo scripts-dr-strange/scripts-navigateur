@@ -280,7 +280,8 @@
         .ccc-so-table > tbody td.ccc-so-court { white-space: nowrap; }
         [data-ccc-bulle] { cursor: help; }
         .ccc-so-op { display: inline-block; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
-        .ccc-so-com { margin-left: 7px; font-size: 16px; vertical-align: middle; }
+        .ccc-so-com { margin-left: 8px; font-size: 17px; vertical-align: middle; top: 0 !important; color: #2b3c55; }
+        .ccc-so-rouge .ccc-so-com, .ccc-so-noir .ccc-so-com { color: #fff; }
         .ccc-so-bulle { position: fixed; z-index: 99998; max-width: 420px; padding: 8px 11px; border-radius: 5px; background: #222; color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 3px 12px #0005; }
         .ccc-so-barre { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
         .ccc-so-legende { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
@@ -513,6 +514,8 @@
         const menu = document.querySelector('.new-navbar');
         const caler = () => { table.tHead.style.top = `${menu && getComputedStyle(menu).position === 'fixed' ? Math.max(0, Math.round(menu.getBoundingClientRect().bottom)) : 0}px`; };
         addEventListener('scroll', caler, { passive: true });
+        // Le menu change de hauteur avec une animation
+        if (menu) { new ResizeObserver(caler).observe(menu); menu.addEventListener('transitionend', caler); }
         caler();
         const info = creer('span', { className: 'ccc-so-info' });
         const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
@@ -589,7 +592,7 @@
                 l.tr.querySelectorAll('.ccc-so-col').forEach(e => e.remove());
                 const c = commandes[l.commande], x = [...l.tr.cells];
                 const mode = creer('td', { className: 'ccc-so-col ccc-so-court' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : '');
-                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: 'ccc-so-com', textContent: '💬' }), c.commentaire));
+                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: 'ccc-so-com glyphicon glyphicon-comment' }), c.commentaire));
                 x[0].after(celluleDate(c?.fin, false), mode);
                 x[iPar].after(celluleDate(l.soudee, true), creer('td', { className: 'ccc-so-col ccc-so-court' }, l.soudeePar ? pastille(l.soudeePar, operateurs) : ''));
                 if (l.certifiee) habiller(x[iLe], spanDate(l.certifiee, true));
