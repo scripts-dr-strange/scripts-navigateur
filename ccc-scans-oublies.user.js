@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -296,7 +296,11 @@
         [data-ccc-bulle] { cursor: help; }
         .ccc-so-op { display: inline-block; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
         .ccc-so-com { margin-left: 8px; font-size: 17px; vertical-align: middle; top: 0 !important; color: #2b3c55; }
+        .ccc-so-com.autre { color: #b45309; font-size: 18px; }
         .ccc-so-rouge .ccc-so-com, .ccc-so-noir .ccc-so-com { color: #fff; }
+        tr > td.ccc-so-echue.ccc-so-echue { background: #ff5a5a !important; color: #fff !important; }
+        td.ccc-so-echue a { color: #fff !important; }
+        .ccc-so-vide { font-style: italic; opacity: .6; }
         .ccc-so-bulle { position: fixed; z-index: 99998; max-width: 420px; padding: 8px 11px; border-radius: 5px; background: #222; color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 3px 12px #0005; }
         .ccc-so-barre { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
         .ccc-so-legende { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
@@ -572,7 +576,8 @@
             squelette = construireSquelette();
             zone.before(creer('div', { className: 'ccc-so-barre' }, bouton, rappel, reglage,
                 ...Object.values(LEGENDE).map(([c, t]) => { const i = creer('i'); i.style.background = c; return creer('span', { className: 'ccc-so-legende' }, i, t); }),
-                creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }), info), squelette);
+                creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }),
+                creer('span', { className: 'ccc-so-legende', textContent: "N° et date en rouge : fin de traitement aujourd'hui ou dépassée" }), info), squelette);
         }
         table = await attendreTableau();
         if (!table || !zone) { devoiler(); return; }
@@ -755,9 +760,17 @@
                 l.tr.querySelectorAll('.ccc-so-col').forEach(e => e.remove());
                 const c = commandes[l.commande], x = [...l.tr.cells];
                 const mode = creer('td', { className: 'ccc-so-col ccc-so-court' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : '');
-                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: 'ccc-so-com glyphicon glyphicon-comment' }), c.commentaire));
-                x[0].after(celluleDate(c?.fin, false), mode);
-                x[iPar].after(celluleDate(l.soudee, true), creer('td', { className: 'ccc-so-col ccc-so-court' }, l.soudeePar ? pastille(l.soudeePar, operateurs) : ''));
+                // Bulle pleine : scan oublié ; contour : autre commentaire ; les deux si le commentaire mélange les deux
+                const com = c?.commentaire || '', bulle = classe => mode.append(avecBulle(creer('span', { className: `ccc-so-com ${classe}` }), com));
+                if (/scans?\s+oubli/i.test(com)) bulle('glyphicon glyphicon-comment');
+                if (com.replace(BLOC, '').split('\n').some(t => t.trim() && !/^\s*scans?\s+oubli/i.test(t))) bulle('autre fa fa-comment-o');
+                const fin = celluleDate(c?.fin, false), soudeeLe = celluleDate(l.soudee, true);
+                x[0].after(fin, mode);
+                // Fin de traitement aujourd'hui ou dépassée, commande pas encore terminée
+                const echue = !!c?.fin && jourDe(c.fin) <= jourDe(new Date()) && !c.expediee && !c.terminee && !c.annulee;
+                for (const td of [x[0], fin]) td.classList.toggle('ccc-so-echue', echue);
+                if (l.etat && !l.soudee) soudeeLe.append(creer('span', { className: 'ccc-so-vide', textContent: c?.expediee || c?.terminee ? 'Non enregistrée' : 'Pas encore' }));
+                x[iPar].after(soudeeLe, creer('td', { className: 'ccc-so-col ccc-so-court' }, l.soudeePar ? pastille(l.soudeePar, operateurs) : ''));
                 if (l.certifiee) habiller(x[iLe], spanDate(l.certifiee, true));
                 const compte = (x[iPar].dataset.cccBrut ?? texteDe(x[iPar])).split('@');
                 if (compte[0]) {
