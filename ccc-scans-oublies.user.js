@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.2.1
+// @version      1.2.2
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -287,6 +287,7 @@
         .ccc-so-bleu > td { background: #cfe6ff !important; color: #222 !important; }
         .ccc-so-noir > td { background: #1c1c1c !important; color: #fff !important; }
         .ccc-so-rouge > td:not(:last-child) > a, .ccc-so-noir > td:not(:last-child) > a { color: #fff !important; }
+        .ccc-so-col [class*="_ultra-express"] { background: #eaff00 !important; color: #222 !important; }
         .ccc-so-alerte { cursor: help; margin-right: 5px; font-size: 15px; }
         .ccc-so-table > thead { position: sticky; top: 0; z-index: 20; }
         .ccc-so-table > thead th { background: #ededed !important; }
@@ -534,11 +535,11 @@
     // ================= PAGE "SCANS EN ATTENTE" =================
     async function pageScans() {
         const LEGENDE = {
+            blanc: ['#fff', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
+            bleu: ['#cfe6ff', 'Gradée la veille ou +. Pas encore soudée.'],
             rose: ['#ffc9e3', 'Scan oublié'],
             rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'],
             noir: ['#1c1c1c', 'Oublié et déjà expédiée'],
-            bleu: ['#cfe6ff', 'Gradée la veille ou +. Pas encore soudée.'],
-            blanc: ['#fff', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
         };
         // La liste du CMS reste cachée derrière une vue d'attente de même forme jusqu'à ce que tout soit prêt
         const racine = document.documentElement;
