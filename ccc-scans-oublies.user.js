@@ -1,0 +1,661 @@
+// ==UserScript==
+// @name         CCC - Scans oubliés
+// @namespace    https://www.cccgrading.com/
+// @version      1.0.0
+// @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
+// @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
+// @match        https://www.cccgrading.com/*/admin/card-scan-imports*
+// @run-at       document-idle
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_setClipboard
+// @grant        GM_xmlhttpRequest
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
+// @connect      script.google.com
+// @connect      script.googleusercontent.com
+// @updateURL    https://raw.githubusercontent.com/scripts-dr-strange/scripts-navigateur/main/ccc-scans-oublies.user.js
+// @downloadURL  https://raw.githubusercontent.com/scripts-dr-strange/scripts-navigateur/main/ccc-scans-oublies.user.js
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    // ======================= RÉGLAGES =======================
+    const MARGE_IMPORT_MIN = 5;         // une soudure faite moins de X min avant un import n'est pas considérée comme couverte
+    const IMPORT_BLOQUE_MIN = 30;       // un import non terminé après X min est signalé
+    const NB_IMPORTS_LUS = 20;          // imports lus pour savoir quels jours sont couverts
+    const NB_IMPORTS_RESUME = 5;        // imports dont les anomalies sont reprises dans la pop-up
+    const CACHE_COMMANDE_MIN = 10;      // durée de validité des infos de commande (affichage seulement)
+    const REQUETES_PARALLELES = 4;
+    const DELAI_MAX_MS = 45000;
+    const JOURS_SUIVI = 45;             // durée de suivi d'un oubli pour passer son commentaire en "OK"
+
+    // =================== LOGIQUE (testée) ===================
+    const deux = n => String(n).padStart(2, '0');
+    const jourDe = d => `${d.getFullYear()}-${deux(d.getMonth() + 1)}-${deux(d.getDate())}`;
+
+    // "15/12/2026 10:56:25" ou "15/12/2026"
+    function lireDateFr(texte) {
+        const m = String(texte || '').match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+        return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : null;
+    }
+
+    function paques(a) {
+        const c = Math.floor(a / 100), n = a % 19, k = Math.floor((c - 17) / 25);
+        let i = (c - Math.floor(c / 4) - Math.floor((c - k) / 3) + 19 * n + 15) % 30;
+        i -= Math.floor(i / 28) * (1 - Math.floor(i / 28) * Math.floor(29 / (i + 1)) * Math.floor((21 - n) / 11));
+        const j = (a + Math.floor(a / 4) + i + 2 - c + Math.floor(c / 4)) % 7;
+        const l = i - j, mois = 3 + Math.floor((l + 40) / 44);
+        return new Date(a, mois - 1, l + 28 - 31 * Math.floor(mois / 4));
+    }
+
+    function estOuvre(d) {
+        if (d.getDay() === 0 || d.getDay() === 6) return false;
+        const a = d.getFullYear(), p = paques(a);
+        const feries = [[1, 1], [5, 1], [5, 8], [7, 14], [8, 15], [11, 1], [11, 11], [12, 25]]
+            .map(([m, j]) => jourDe(new Date(a, m - 1, j)));
+        for (const n of [1, 39, 50]) feries.push(jourDe(new Date(a, p.getMonth(), p.getDate() + n)));
+        return !feries.includes(jourDe(d));
+    }
+
+    // Nombre de jours ouvrés complets strictement entre deux dates
+    function joursOuvresComplets(debut, fin) {
+        let n = 0;
+        const d = new Date(debut.getFullYear(), debut.getMonth(), debut.getDate() + 1);
+        while (jourDe(d) < jourDe(fin)) {
+            if (estOuvre(d)) n++;
+            d.setDate(d.getDate() + 1);
+        }
+        return n;
+    }
+
+    // [1] -> "1" ; [1,3] -> "1 & 3" ; [3,4,5] -> "3 à 5" ; [1,3,4,5,8] -> "1, 3 à 5 & 8"
+    function formaterPositions(positions) {
+        const p = [...new Set(positions)].sort((a, b) => a - b), morceaux = [];
+        for (let i = 0; i < p.length;) {
+            let j = i;
+            while (p[j + 1] === p[j] + 1) j++;
+            if (j - i >= 2) morceaux.push(`${p[i]} à ${p[j]}`);
+            else for (let k = i; k <= j; k++) morceaux.push(String(p[k]));
+            i = j + 1;
+        }
+        return morceaux.length < 2 ? morceaux.join('') : `${morceaux.slice(0, -1).join(', ')} & ${morceaux.at(-1)}`;
+    }
+
+    function formaterNoms(noms) {
+        const n = new Map();
+        for (const nom of noms) {
+            const propre = nom.replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+            n.set(propre, (n.get(propre) || 0) + 1);
+        }
+        return [...n].map(([nom, k]) => k > 1 ? `${nom} (x${k})` : nom).join(', ');
+    }
+
+    // Mention ajoutée au commentaire quand la commande est déjà avancée
+    function mentionCommande(c) {
+        if (c.expediee || c.terminee) return 'DÉJÀ EXPÉDIÉ';
+        if (c.suivi) return "ÉTIQUETTE D'ENVOI DÉJÀ FAITE";
+        if (c.contacte) return 'CLIENT DÉJÀ CONTACTÉ';
+        return '';
+    }
+
+    function construireBloc(cartes, mention) {
+        const c = [...cartes].sort((a, b) => a.position - b.position), s = c.length > 1 ? 's' : '';
+        return `| Scan${s} oublié${s} ${formaterPositions(c.map(x => x.position))} - ${formaterNoms(c.map(x => x.nom))}`
+            + `${mention ? ` - ${mention}` : ''} !!! |`;
+    }
+
+    const BLOC = /\|\s*Scans? oubliés? [^|]*\|/gi;
+    const normaliser = t => String(t || '').replace(/\r\n?/g, '\n').trim();
+
+    // Remplace l'ancien bloc du script et les lignes "Scan oublié..." écrites à la main ; garde tout le reste
+    function fusionnerCommentaire(existant, bloc) {
+        const remplace = [], garde = [];
+        for (const ligne of normaliser(existant).replace(BLOC, '\u0000').split('\n')) {
+            if (/^\s*scans?\s+oubli/i.test(ligne)) remplace.push(ligne.replace(/\u0000/g, '').trim());
+            else if (ligne.replace(/\u0000/g, '').trim() || !ligne.includes('\u0000')) garde.push(ligne.replace(/\s*\u0000\s*/g, ' ').trimEnd());
+        }
+        return { texte: normaliser([...garde, bloc].join('\n')), remplace };
+    }
+
+    // "| Scan oublié 1 - Mew ex !!! |" -> "| Scan oublié 1 - Mew ex - OK |". null si rien à passer en OK.
+    function passerEnOk(existant) {
+        const avant = normaliser(existant);
+        const apres = avant.replace(BLOC, b => b.replace(
+            /(?: - (?:DÉJÀ EXPÉDIÉ|ÉTIQUETTE D'ENVOI DÉJÀ FAITE|CLIENT DÉJÀ CONTACTÉ))?\s*!!!\s*\|$/, ' - OK |'));
+        return apres === avant ? null : apres;
+    }
+
+    // ---- Logs d'import ----
+    function analyserLogs(texte) {
+        const fichiers = new Map(), faces = {}, deja = new Set(), illisibles = [], autres = [], jours = new Set();
+        for (const ligne of texte.split('\n')) {
+            const m = ligne.match(/^\[(\w+)\] \S+ \S+ - (?:\[file:([^\]]+)\] )?(.*?)(?: \[memory[^\]]*\])?\s*$/);
+            if (!m) continue;
+            const [, niveau, fichier, message] = m, cert = message.match(/'(\d{9})'/)?.[1];
+            if (fichier) {
+                const j = fichier.match(/CCC-(\d{2})(\d{2})(\d{2})\d/);
+                if (j) jours.add(`20${j[3]}-${j[2]}-${j[1]}`);
+                if (!fichiers.has(fichier)) fichiers.set(fichier, { cert: null, issue: false });
+            }
+            const f = fichiers.get(fichier);
+            if (f && cert) f.cert = cert;
+            if (/added to card/.test(message) && cert) { faces[cert] = (faces[cert] || 0) + 1; f.issue = true; }
+            else if (/already has a (front|back) scan/.test(message) && cert) { deja.add(cert); f.issue = true; }
+            else if (/could not find certification code/.test(message)) { illisibles.push(fichier); f.issue = true; }
+            else if (/^Skipped/.test(message)) { if (f) f.issue = true; }
+            else if (niveau !== 'info') { autres.push(message); if (f) f.issue = true; }
+        }
+        const perdus = [...fichiers].filter(([, f]) => !f.issue).map(([nom, f]) => ({ fichier: nom, cert: f.cert }));
+        const uneFace = Object.keys(faces).filter(c => faces[c] === 1 && !deja.has(c));
+        return { jours: [...jours].sort(), ajoutees: Object.keys(faces), completes: Object.keys(faces).filter(c => faces[c] > 1 || deja.has(c)), deja: [...deja], illisibles, perdus, uneFace, autres };
+    }
+
+    // Textes courts ; corrigees = cartes complétées par un import plus récent
+    function decrireAnomalies(a, corrigees) {
+        const t = [], pl = (n, un, des) => `${n} ${n > 1 ? des : un}`;
+        if (a.illisibles.length) {
+            const f = a.illisibles.map(x => x.replace(/\.\w+$/, ''));
+            t.push(`${pl(f.length, 'carte non reconnue', 'cartes non reconnues')} (n° illisible) : ${f.length > 1 ? `${f[0]} à ${f.at(-1)}` : f[0]}`);
+        }
+        const manque = [...new Set([...a.uneFace, ...a.perdus.map(p => p.cert).filter(Boolean)])];
+        const ouvertes = manque.filter(c => !corrigees.has(c));
+        if (ouvertes.length) t.push(`${pl(ouvertes.length, 'carte avec une face manquante', 'cartes avec une face manquante')} : ${ouvertes.slice(0, 5).join(', ')}${ouvertes.length > 5 ? '...' : ''}`);
+        if (manque.length > ouvertes.length) t.push(`${pl(manque.length - ouvertes.length, 'face manquante, corrigée', 'faces manquantes, corrigées')} par un import suivant`);
+        const sansCert = a.perdus.filter(p => !p.cert).length;
+        if (sansCert) t.push(`${pl(sansCert, 'photo ignorée', 'photos ignorées')} sans explication`);
+        if (a.deja.length) t.push(a.ajoutees.length
+            ? `${pl(a.deja.length, 'carte avait déjà ses scans', 'cartes avaient déjà leurs scans')}`
+            : `Import en double (${pl(a.deja.length, 'carte', 'cartes')} déjà scannée${a.deja.length > 1 ? 's' : ''})`);
+        if (a.autres.length) t.push(`${pl(a.autres.length, 'autre erreur', 'autres erreurs')} : ${a.autres[0].slice(0, 90)}`);
+        return t;
+    }
+
+    function ligneEnAnomalie(ligne, a) {
+        if (/^\[(?!info\])\w+\]/.test(ligne) || /\] Skipped/.test(ligne)) return true;
+        const f = ligne.match(/\[file:([^\]]+)\]/)?.[1];
+        return !!f && a.perdus.some(p => p.fichier === f);
+    }
+
+    // Le scan d'une carte passée au stand à l'instant t devrait-il déjà être importé ?
+    function estCouvert(t, imports) {
+        return imports.some(i => i.termine && i.cree - t >= MARGE_IMPORT_MIN * 60000 && i.jours.length && i.jours.at(-1) >= jourDe(t));
+    }
+
+    // etat : 'noir' | 'rouge' | 'rose' | 'bleu' | 'attente' (soudée, import pas encore fait) | 'inconnu'
+    function classer(carte, commande, soudures, imports, maintenant) {
+        const alertes = [];
+        if (!commande) return { etat: 'inconnu', alertes: ['Page de la commande illisible'] };
+        if (commande.annulee) return { etat: 'inconnu', alertes: ['Commande annulée'] };
+        if (!carte.certifiee) return { etat: 'inconnu', alertes: ['Date de certification illisible'] };
+        // Une soudure antérieure à la certification concerne un autre passage : elle ne compte pas
+        const soudee = (soudures || []).map(s => new Date(s)).filter(s => s >= carte.certifiee).sort((a, b) => a - b)[0];
+        const finie = commande.expediee || commande.terminee;
+        const passage = soudee || (finie ? carte.certifiee : null);
+        if (passage) {
+            if (!estCouvert(passage, imports)) return { etat: 'attente', alertes, soudee };
+            if (!soudee) alertes.push('Absente de la feuille Soudure');
+            if (finie) { alertes.unshift(commande.expediee ? 'Commande déjà expédiée' : 'Commande déjà terminée'); return { etat: 'noir', alertes, soudee }; }
+            if (commande.suivi) alertes.push("Étiquette d'envoi déjà faite : récupérer la commande avant son départ");
+            if (commande.contacte) alertes.push('Client déjà contacté');
+            const urgent = commande.fin && jourDe(commande.fin) <= jourDe(maintenant);
+            return { etat: urgent ? 'rouge' : 'rose', alertes, soudee };
+        }
+        const jours = joursOuvresComplets(carte.certifiee, maintenant);
+        if (jours >= 1) alertes.push(`Gradée le ${carte.certifiee.toLocaleDateString('fr-FR')} et toujours pas dans la feuille Soudure : vérifier à la main`);
+        if (commande.fin && jourDe(commande.fin) < jourDe(maintenant)) alertes.push('Date de fin de traitement dépassée');
+        return { etat: 'bleu', alertes };
+    }
+    // ================= FIN LOGIQUE (testée) =================
+
+    const RACINE = location.pathname.match(/^\/[a-z]{2}(?=\/admin)/)?.[0] || '/fr';
+    const urlCommande = n => `${RACINE}/admin/ecommerce/orders/${n}/show`;
+    const texteDe = e => (e?.textContent || '').replace(/\s+/g, ' ').trim();
+
+    const creer = (balise, props = {}, ...enfants) => {
+        const e = Object.assign(document.createElement(balise), props);
+        e.append(...enfants);
+        return e;
+    };
+
+    async function lirePage(url, options) {
+        const r = await fetch(url, { credentials: 'same-origin', signal: AbortSignal.timeout(DELAI_MAX_MS), ...options });
+        if (/\/login/.test(r.url)) throw new Error('Session du CMS expirée : se reconnecter puis recharger la page.');
+        if (!r.ok) throw new Error(`Le CMS a répondu une erreur ${r.status}.`);
+        return new DOMParser().parseFromString(await r.text(), 'text/html');
+    }
+
+    async function enParallele(liste, action) {
+        const file = [...liste];
+        await Promise.all(Array.from({ length: REQUETES_PARALLELES }, async () => {
+            while (file.length) await action(file.shift());
+        }));
+    }
+
+    ajouterStyle(`
+        .ccc-so-rose > td { background: #ffc9e3 !important; color: #222 !important; }
+        .ccc-so-rouge > td { background: #ff5a5a !important; color: #fff !important; }
+        .ccc-so-bleu > td { background: #cfe6ff !important; color: #222 !important; }
+        .ccc-so-noir > td { background: #1c1c1c !important; color: #fff !important; }
+        .ccc-so-rouge > td:not(:last-child) > a, .ccc-so-noir > td:not(:last-child) > a { color: #fff !important; }
+        .ccc-so-alerte { cursor: help; margin-right: 5px; font-size: 15px; }
+        .ccc-so-barre { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
+        .ccc-so-legende { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+        .ccc-so-legende i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; }
+        .ccc-so-info { font-size: 13px; }
+        .ccc-so-info.erreur { color: #c00; font-weight: 600; }
+        .ccc-so-anomalies { float: right; max-width: 60%; text-align: right; color: #d00000; font-weight: 600; }
+        .ccc-so-anomalies.reglee { color: #8a6d00; font-weight: 400; }
+        .ccc-so-logs { max-height: 420px; overflow: auto; margin: 0; padding: 8px; background: #fff; border: 1px solid #999; font: 12px/1.5 Menlo, monospace; white-space: pre-wrap; }
+        .ccc-so-logs mark { display: block; background: #ffb3b3; color: #900; font-weight: 600; }
+        .ccc-so-voile { position: fixed; inset: 0; background: #0007; z-index: 99999; display: flex; align-items: center; justify-content: center; }
+        .ccc-so-pop { background: #fff; color: #222; width: min(760px, 92vw); max-height: 86vh; display: flex; flex-direction: column; border-radius: 6px; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
+        .ccc-so-pop h3 { margin: 0 0 12px; }
+        .ccc-so-pop .corps { overflow: auto; white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
+        .ccc-so-pop .pied { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; }
+        .ccc-so-pop input { width: 100%; margin: 4px 0 12px; padding: 7px; border: 1px solid #999; }
+    `);
+    function ajouterStyle(css) { document.head.append(creer('style', { textContent: css })); }
+
+    // ---- Imports ----
+    // Les logs d'un import terminé ne changent plus : ils ne sont lus qu'une fois par Mac
+    async function lireImports(lignes) {
+        const cache = GM_getValue('imports', {}), neuf = {};
+        const imports = lignes;
+        await enParallele(imports, async i => {
+            let a = i.termine && cache[i.id];
+            if (!a) {
+                const d = await lirePage(`${RACINE}/admin/card-scan-imports/${i.id}/logs`);
+                const zone = d.querySelector('textarea');
+                if (!zone) throw new Error(`Logs de l'import ${i.id} illisibles.`);
+                a = analyserLogs(zone.textContent);
+            }
+            if (i.termine) neuf[i.id] = a;
+            Object.assign(i, { jours: a.jours, analyse: a });
+        });
+        const connus = Object.entries({ ...cache, ...neuf }).sort((x, y) => y[0] - x[0]).slice(0, 100);
+        GM_setValue('imports', Object.fromEntries(connus));
+        for (const i of imports) {
+            // Cartes complétées par un import plus récent
+            const corrigees = new Set(connus.filter(([id]) => +id > i.id).flatMap(([, a]) => a.completes));
+            i.anomalies = decrireAnomalies(i.analyse, corrigees);
+            i.ouvert = !i.anomalies.every(t => /corrigées? par un import suivant/.test(t));
+            if (!i.termine && Date.now() - i.cree > IMPORT_BLOQUE_MIN * 60000) { i.anomalies.unshift('Import jamais terminé'); i.ouvert = true; }
+        }
+        return imports;
+    }
+
+    function extraireLignesImports(racine) {
+        return [...racine.querySelectorAll('tr')].map(tr => {
+            const id = tr.querySelector('a[href*="/card-scan-imports/"][href$="/logs"]')?.getAttribute('href').match(/(\d+)\/logs$/)?.[1];
+            return id && { id: +id, tr, cree: lireDateFr(texteDe(tr.cells[0])), termine: !!lireDateFr(texteDe(tr.cells[2])) };
+        }).filter(i => i && i.cree);
+    }
+
+    // ---- Infos d'une commande ----
+    function extraireCommande(d) {
+        const badges = [...d.querySelectorAll('fieldset span.label-color')];
+        const mode = badges.find(b => /label-processing-/.test(b.className));
+        const statut = texteDe(d.querySelector('fieldset > h4 > span.label-color:not([class*="label-processing-"])')).toLowerCase();
+        const champ = d.querySelector('[name="order[commentCCC]"]');
+        if (!statut || !champ) throw new Error('page de commande inattendue');
+        const entetes = [...d.querySelectorAll('table thead th')].map(texteDe);
+        const iCert = Math.max(1, entetes.findIndex(t => /certif/i.test(t)));
+        const positions = {};
+        for (const tr of d.querySelectorAll('tr')) {
+            const n = tr.querySelector('.card-number'), cert = texteDe(tr.cells[iCert]).replace(/\D/g, '');
+            if (n && cert) positions[cert] = parseInt(texteDe(n), 10);
+        }
+        const fin = [...d.querySelectorAll('h5')].map(texteDe).find(t => /fin de traitement|end of processing/i.test(t));
+        return {
+            statut, positions,
+            expediee: badges.some(b => b.classList.contains('label-shipped')),
+            terminee: /termin|fulfilled|completed/.test(statut),
+            contacte: /contact/.test(statut),
+            annulee: /annul|cancel/.test(statut),
+            suivi: /(?:num[ée]ro de suivi|tracking number)\s*:\s*[A-Z0-9]{6,}/i.test(texteDe(d.body)),
+            fin: lireDateFr(fin)?.getTime() || null,
+            mode: mode && { nom: texteDe(mode), classe: mode.className },
+            commentaire: normaliser(champ.textContent),
+            lu: Date.now(),
+        };
+    }
+
+    const avecDate = c => c && { ...c, fin: c.fin ? new Date(c.fin) : null };
+
+    async function lireCommandes(numeros, frais) {
+        const cache = GM_getValue('commandes', {}), res = {};
+        await enParallele(numeros, async n => {
+            const c = cache[n];
+            if (!frais && c && Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000) { res[n] = c; return; }
+            try { res[n] = extraireCommande(await lirePage(urlCommande(n))); } catch (e) {
+                if (/Session/.test(e.message)) throw e;
+                console.warn('[CCC scans oubliés]', n, e);
+            }
+        });
+        GM_setValue('commandes', res);
+        return Object.fromEntries(Object.entries(res).map(([n, c]) => [n, avecDate(c)]));
+    }
+
+    // Le même formulaire que le bouton "Valider", relu juste avant pour ne rien écraser, puis vérifié
+    async function ecrireCommentaire(numero, transformer) {
+        const d = await lirePage(urlCommande(numero));
+        const commande = avecDate(extraireCommande(d)), avant = commande.commentaire;
+        const apres = transformer(avant, commande);
+        if (apres === null || normaliser(apres) === avant) return { ecrit: false };
+        const form = d.querySelector('[name="order[commentCCC]"]').form;
+        const corps = new URLSearchParams();
+        for (const e of form.elements) if (e.name) corps.set(e.name, e.name === 'order[commentCCC]' ? apres : e.value);
+        await lirePage(form.getAttribute('action') || urlCommande(numero), { method: 'POST', body: corps });
+        const verif = extraireCommande(await lirePage(urlCommande(numero)));
+        if (verif.commentaire !== normaliser(apres)) throw new Error('commentaire non enregistré par le CMS');
+        return { ecrit: true };
+    }
+
+    // ---- Horaires de soudure (Apps Script) ----
+    function lireSoudures(commandes) {
+        const { url, cle } = GM_getValue('acces', {});
+        if (!url || !cle) return Promise.reject(new Error('Accès à la feuille Soudure non configuré sur ce Mac.'));
+        return new Promise((ok, ko) => GM_xmlhttpRequest({
+            method: 'POST', url, data: JSON.stringify({ cle, commandes }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }, anonymous: true, timeout: DELAI_MAX_MS,
+            onload: r => {
+                let j;
+                try { j = JSON.parse(r.responseText); } catch { return ko(new Error("La feuille Soudure ne répond pas correctement (vérifier l'adresse et le déploiement).")); }
+                if (j.erreur === 'cle') return ko(new Error('Clé de la feuille Soudure refusée : la ressaisir.'));
+                if (j.erreur || !j.soudures) return ko(new Error(`Feuille Soudure : ${j.erreur || 'réponse vide'}`));
+                ok(j);
+            },
+            onerror: () => ko(new Error('Feuille Soudure injoignable.')),
+            ontimeout: () => ko(new Error('Feuille Soudure : délai dépassé.')),
+        }));
+    }
+
+    // ---- Pop-up ----
+    function ouvrirPop(titre, corps, pied) {
+        document.querySelector('.ccc-so-voile')?.remove();
+        const voile = creer('div', { className: 'ccc-so-voile' });
+        const fermer = () => { voile.remove(); document.removeEventListener('keydown', echap); };
+        const echap = e => { if (e.key === 'Escape') fermer(); };
+        document.addEventListener('keydown', echap);
+        voile.addEventListener('click', e => { if (e.target === voile) fermer(); });
+        voile.append(creer('div', { className: 'ccc-so-pop' }, creer('h3', { textContent: titre }),
+            creer('div', { className: 'corps' }, ...corps), creer('div', { className: 'pied' }, ...pied(fermer))));
+        document.body.append(voile);
+    }
+
+    function configurer(apres) {
+        const a = GM_getValue('acces', {});
+        const url = creer('input', { value: a.url || '', placeholder: 'https://script.google.com/macros/s/.../exec' });
+        const cle = creer('input', { value: a.cle || '', type: 'password' });
+        const msg = creer('span', { className: 'ccc-so-info erreur' });
+        ouvrirPop('Accès à la feuille Soudure', [creer('label', { textContent: "Adresse de l'application Web" }), url, creer('label', { textContent: 'Clé' }), cle],
+            fermer => [msg, creer('button', {
+                className: 'btn btn-primary', type: 'button', textContent: 'Enregistrer', onclick: () => {
+                    // Forme "/a/macros/domaine/" réservée aux comptes du domaine : on la ramène à la forme publique
+                    const u = url.value.trim().replace(/\/a\/macros\/[^/]+\/s\//, '/macros/s/');
+                    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) { msg.textContent = "L'adresse doit se terminer par /exec."; return; }
+                    if (!cle.value.trim()) { msg.textContent = 'La clé est vide.'; return; }
+                    GM_setValue('acces', { url: u, cle: cle.value.trim() });
+                    fermer();
+                    apres?.();
+                },
+            })]);
+    }
+
+    // ================= PAGE "HISTORIQUE DES IMPORTS" =================
+    function pageImports() {
+        let parId = {};
+        async function annoter() {
+            const lignes = extraireLignesImports(document).filter(i => !i.tr.dataset.cccSo);
+            if (!lignes.length) return;
+            lignes.forEach(i => { i.tr.dataset.cccSo = '1'; });
+            try {
+                for (const i of await lireImports(lignes)) {
+                    parId[i.id] = i;
+                    if (i.anomalies.length) i.tr.cells[2].prepend(creer('span', { className: `ccc-so-anomalies${i.ouvert ? '' : ' reglee'}`, textContent: `⚠️ ${i.anomalies.join(' / ')}` }));
+                }
+                surlignerLogs();
+            } catch (e) { console.warn('[CCC scans oubliés]', e); }
+        }
+        // Un textarea ne peut pas être surligné : il est remplacé par un bloc de même contenu
+        function surlignerLogs() {
+            for (const zone of document.querySelectorAll('tr.form-row textarea')) {
+                const texte = zone.value || zone.textContent, a = analyserLogs(texte);
+                const bloc = creer('div', { className: 'ccc-so-logs' });
+                for (const l of texte.split('\n')) bloc.append(ligneEnAnomalie(l, a) ? creer('mark', { textContent: l }) : `${l}\n`);
+                zone.replaceWith(bloc);
+                const premier = bloc.querySelector('mark');
+                if (premier) bloc.scrollTop = premier.offsetTop - bloc.offsetTop - 40;
+            }
+        }
+        const corps = document.querySelector('table tbody');
+        if (!corps) return;
+        new MutationObserver(() => { surlignerLogs(); annoter(); }).observe(corps, { childList: true });
+        annoter();
+    }
+
+    // ================= PAGE "SCANS EN ATTENTE" =================
+    function pageScans() {
+        const table = document.querySelector('table.data-table') || document.querySelector('table');
+        if (!table) return;
+        const LEGENDE = { rose: ['#ffc9e3', 'Scan oublié'], rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'], noir: ['#1c1c1c', 'Oublié, déjà expédiée ou terminée'], bleu: ['#cfe6ff', 'Pas encore soudée'] };
+        const info = creer('span', { className: 'ccc-so-info' });
+        const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
+        const reglage = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Configurer', hidden: true, onclick: () => configurer(actualiser) });
+        (table.closest('.dataTables_wrapper') || table).before(creer('div', { className: 'ccc-so-barre' }, bouton,
+            ...Object.values(LEGENDE).map(([c, t]) => { const i = creer('i'); i.style.background = c; return creer('span', { className: 'ccc-so-legende' }, i, t); }),
+            creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }), info, reglage));
+        GM_registerMenuCommand('Configurer la feuille Soudure', () => configurer(actualiser));
+
+        const dire = (t, erreur) => { info.textContent = t; info.classList.toggle('erreur', !!erreur); };
+        const tableau = () => unsafeWindow.jQuery(table).DataTable();
+
+        function lireLignes() {
+            const titres = [...table.tHead.rows[0].cells].filter(c => !c.classList.contains('ccc-so-col')).map(texteDe);
+            const col = r => titres.findIndex(t => r.test(t));
+            const c = { commande: col(/^(commande|order)/i), cert: col(/certif\.|^cert/i), le: col(/certifi. le|certified at|certified on/i), nom: col(/^(nom|name)$/i) };
+            if (Object.values(c).some(i => i < 0)) throw new Error('Colonnes de la page non reconnues.');
+            return [...table.tBodies[0].rows].filter(tr => tr.id).map(tr => {
+                const x = [...tr.cells].filter(td => !td.classList.contains('ccc-so-col')).map(texteDe);
+                return { tr, commande: x[c.commande].replace(/\D/g, ''), cert: x[c.cert].replace(/\D/g, ''), certifiee: lireDateFr(x[c.le]), nom: x[c.nom] };
+            });
+        }
+
+        // La page n'affiche que 50 lignes par défaut : on affiche tout, sinon des cartes passent inaperçues
+        async function toutAfficher(viderRecherche) {
+            const dt = tableau(), debut = Date.now();
+            const complet = () => { const i = dt.page.info(); return i.recordsDisplay <= i.length; };
+            const filtre = () => !!dt.search() || dt.columns().search().toArray().some(Boolean);
+            while (!table.tBodies[0].rows.length) {
+                if (Date.now() - debut > DELAI_MAX_MS) throw new Error("La liste des scans ne s'est pas chargée.");
+                await new Promise(r => setTimeout(r, 200));
+            }
+            const vider = viderRecherche && filtre();
+            if (complet() && !vider) return;
+            await new Promise((ok, ko) => {
+                const limite = setTimeout(() => ko(new Error("La liste complète ne s'est pas chargée.")), DELAI_MAX_MS);
+                dt.one('draw', () => { clearTimeout(limite); ok(); });
+                if (vider) { dt.search(''); dt.columns().search(''); table.tHead.querySelectorAll('input, select').forEach(e => { e.value = ''; }); }
+                dt.page.len(2500).draw();
+            });
+        }
+
+        function ajouterColonnes(lignes, commandes) {
+            for (const [k, tr] of [...table.tHead.rows].entries()) {
+                if (tr.querySelector('.ccc-so-col')) continue;
+                tr.cells[0].after(...['Fin trait.', 'Traitement'].map(t => creer('th', { className: 'ccc-so-col', textContent: k ? '' : t })));
+            }
+            for (const l of lignes) {
+                l.tr.querySelectorAll('.ccc-so-col').forEach(e => e.remove());
+                const c = commandes[l.commande];
+                l.tr.cells[0].after(creer('td', { className: 'ccc-so-col', textContent: c?.fin ? c.fin.toLocaleDateString('fr-FR') : '' }),
+                    creer('td', { className: 'ccc-so-col' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : ''));
+            }
+        }
+
+        function colorer(lignes) {
+            for (const l of lignes) {
+                l.tr.classList.remove(...Object.keys(LEGENDE).map(e => `ccc-so-${e}`));
+                l.tr.querySelector('.ccc-so-alerte')?.remove();
+                if (LEGENDE[l.etat]) l.tr.classList.add(`ccc-so-${l.etat}`);
+                if (l.alertes.length) l.tr.cells[0].prepend(creer('span', { className: 'ccc-so-alerte', textContent: '⚠️', title: l.alertes.join('\n') }));
+            }
+        }
+
+        async function charger(frais) {
+            const lignes = lireLignes(), numeros = [...new Set(lignes.map(l => l.commande))];
+            const soudures = lireSoudures(numeros).then(v => ({ v }), e => ({ e }));
+            const commandes = await lireCommandes(numeros, frais);
+            ajouterColonnes(lignes, commandes);
+            const imports = await lireImports(await listerImports());
+            if (!imports.length) throw new Error("Historique des imports vide ou illisible.");
+            const s = await soudures;
+            if (s.e) throw s.e;
+            const maintenant = new Date();
+            for (const l of lignes) Object.assign(l, classer(l, commandes[l.commande], s.v.soudures[l.commande], imports, maintenant));
+            colorer(lignes);
+            suivre(lignes, commandes);
+            return { lignes, commandes, imports, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
+        }
+
+        async function listerImports() {
+            return extraireLignesImports(await lirePage(`${RACINE}/admin/card-scan-imports`)).slice(0, NB_IMPORTS_LUS);
+        }
+
+        const estOubli = l => ['rose', 'rouge', 'noir'].includes(l.etat);
+
+        // Mémorise les cartes signalées, pour passer leur commentaire en OK une fois le scan importé
+        function suivre(lignes, commandes) {
+            const suivi = GM_getValue('suivi', {});
+            for (const l of lignes) {
+                if (!estOubli(l) || !/\|\s*Scans? oubliés? [^|]*!!!\s*\|/i.test(commandes[l.commande]?.commentaire || '')) continue;
+                const s = suivi[l.commande] ||= { certs: [], le: Date.now() };
+                if (!s.certs.includes(l.cert)) s.certs.push(l.cert);
+            }
+            for (const [n, s] of Object.entries(suivi)) if (Date.now() - s.le > JOURS_SUIVI * 864e5) delete suivi[n];
+            GM_setValue('suivi', suivi);
+        }
+
+        async function cloturer(lignes, imports, echecs) {
+            const suivi = GM_getValue('suivi', {}), presentes = new Set(lignes.map(l => l.cert)), faits = [];
+            const scannees = new Set(imports.flatMap(i => i.analyse.ajoutees));
+            for (const [n, s] of Object.entries(suivi)) {
+                if (s.certs.some(c => presentes.has(c))) continue;
+                try {
+                    // Retirée à la poubelle sans scan importé : le commentaire reste tel quel
+                    if (s.certs.every(c => scannees.has(c)) && (await ecrireCommentaire(n, passerEnOk)).ecrit) faits.push(n);
+                    delete suivi[n];
+                } catch (e) { echecs.push(`${n} : ${e.message}`); }
+            }
+            GM_setValue('suivi', suivi);
+            return faits;
+        }
+
+        const aColorer = () => [...table.tBodies[0].rows].some(tr => tr.id && !tr.querySelector('.ccc-so-col'));
+        let enCours = false, encore = false;
+        async function actualiser() {
+            if (enCours) { encore = true; return; }
+            enCours = true;
+            try {
+                dire('Chargement...');
+                await toutAfficher(false);
+                const { lignes } = await charger(false);
+                const n = e => lignes.filter(l => e.includes(l.etat)).length;
+                dire(`${lignes.length} cartes : ${n(['rose', 'rouge', 'noir'])} oubliées, ${n(['bleu'])} pas soudées, ${n(['attente'])} en attente d'import`);
+                reglage.hidden = true;
+            } catch (e) {
+                dire(e.message, true);
+                reglage.hidden = !/Soudure/.test(e.message);
+            } finally {
+                enCours = false;
+                if (encore) { encore = false; if (aColorer()) actualiser(); }
+            }
+        }
+
+        async function analyser() {
+            if (enCours) { dire('Chargement en cours, réessayer dans quelques secondes.'); return; }
+            enCours = true;
+            bouton.disabled = true;
+            try {
+                dire('Analyse en cours...');
+                await toutAfficher(true);
+                const r = await charger(true), echecs = [], nouveaux = new Set(), remplaces = [];
+                const parCommande = new Map();
+                for (const l of r.lignes.filter(estOubli)) parCommande.set(l.commande, [...(parCommande.get(l.commande) || []), l]);
+                let k = 0;
+                for (const [n, cartes] of parCommande) {
+                    dire(`Commentaires : ${++k} / ${parCommande.size}`);
+                    let ancien = [];
+                    try {
+                        const { ecrit } = await ecrireCommentaire(n, (avant, commande) => {
+                            const c = cartes.map(l => ({ nom: l.nom, position: commande.positions[l.cert] }));
+                            if (c.some(x => !x.position)) throw new Error('carte introuvable dans la commande');
+                            const f = fusionnerCommentaire(avant, construireBloc(c, mentionCommande(commande)));
+                            ancien = f.remplace;
+                            r.commandes[n] = { ...commande, commentaire: f.texte };
+                            return f.texte;
+                        });
+                        if (ecrit) nouveaux.add(n);
+                        if (ecrit && ancien.length) remplaces.push(`${n} : ${ancien.join(' / ')}`);
+                    } catch (e) { echecs.push(`${n} : ${e.message}`); }
+                }
+                suivre(r.lignes, r.commandes);
+                const clos = await cloturer(r.lignes, r.imports, echecs);
+                GM_setValue('commandes', {});
+                resumer(r, parCommande, { nouveaux, remplaces, echecs, clos });
+                dire(`Analyse terminée à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
+            } catch (e) {
+                dire(e.message, true);
+                reglage.hidden = !/Soudure/.test(e.message);
+                ouvrirPop("L'analyse s'est arrêtée", [e.message], fermer => [creer('span'), creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Fermer', onclick: fermer })]);
+            } finally {
+                enCours = false;
+                encore = false;
+                bouton.disabled = false;
+            }
+        }
+
+        function resumer(r, parCommande, { nouveaux, remplaces, echecs, clos }) {
+            const sections = [], ajouter = (titre, l) => { if (l.length) sections.push(`${titre}\n${l.map(x => `  • ${x}`).join('\n')}`); };
+            const decrire = filtre => [...parCommande].filter(([n, c]) => filtre(c[0], r.commandes[n])).map(([n, c]) => {
+                const pos = c.map(l => r.commandes[n].positions[l.cert]).filter(Boolean);
+                return `${n} : ${pos.length ? `${formaterPositions(pos)} - ` : ''}${formaterNoms(c.map(l => l.nom))}${nouveaux.has(n) ? ' (commentaire ajouté)' : ''}`;
+            });
+            const avancee = c => c.suivi || c.contacte;
+            ajouter('⚫ DÉJÀ EXPÉDIÉES OU TERMINÉES', decrire(l => l.etat === 'noir'));
+            ajouter('⚠️ À RÉCUPÉRER VITE (étiquette faite ou client contacté)', decrire((l, c) => l.etat !== 'noir' && avancee(c)));
+            ajouter("🔴 À FAIRE AUJOURD'HUI (fin de traitement atteinte)", decrire((l, c) => l.etat === 'rouge' && !avancee(c)));
+            ajouter('🌸 SCANS OUBLIÉS', decrire((l, c) => l.etat === 'rose' && !avancee(c)));
+            const verif = new Map();
+            for (const l of r.lignes) if (!estOubli(l) && l.alertes.length) verif.set(l.commande, `${l.commande} : ${l.alertes.join(' / ')}`);
+            ajouter('⚠️ À VÉRIFIER À LA MAIN', [...verif.values()]);
+            ajouter('📥 ANOMALIES DES DERNIERS IMPORTS', r.imports.slice(0, NB_IMPORTS_RESUME).filter(i => i.ouvert)
+                .map(i => `${i.cree.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} : ${i.anomalies.join(' / ')}`));
+            const dernierImport = r.imports.find(i => i.termine);
+            if (dernierImport && (!r.derniere || jourDe(r.derniere) < jourDe(dernierImport.cree))) ajouter('⚠️ FEUILLE SOUDURE', ["Pas de soudure enregistrée le jour du dernier import : la feuille n'est peut-être pas à jour"]);
+            ajouter('✅ SCANS RETROUVÉS (commentaire passé en OK)', clos);
+            ajouter('✏️ ANCIENS COMMENTAIRES REMPLACÉS', remplaces);
+            ajouter('❌ COMMENTAIRES NON ÉCRITS (à faire à la main)', echecs);
+            const texte = sections.join('\n\n') || 'Aucun scan oublié, aucune anomalie.';
+            GM_setClipboard(texte, 'text');
+            // Numéros de commande cliquables
+            const corps = texte.split(/(\b\d{6}\b(?= :))/).map(m => /^\d{6}$/.test(m) ? creer('a', { href: urlCommande(m), target: '_blank', textContent: m }) : m);
+            ouvrirPop('Scans oubliés', corps, fermer => [creer('span', { className: 'ccc-so-info', textContent: 'Copié dans le presse-papiers.' }),
+                creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Fermer', onclick: fermer })]);
+        }
+
+        // Recherche, tri ou changement de page : la liste est redessinée, on recolore
+        let minuterie;
+        new MutationObserver(() => {
+            if (bouton.disabled) return;
+            clearTimeout(minuterie);
+            minuterie = setTimeout(() => { if (aColorer()) actualiser(); }, 150);
+        }).observe(table.tBodies[0], { childList: true });
+        actualiser();
+    }
+
+    if (/card-scan-imports/.test(location.pathname)) pageImports();
+    else pageScans();
+})();
