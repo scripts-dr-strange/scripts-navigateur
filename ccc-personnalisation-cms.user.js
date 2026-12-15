@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.6.2
+// @version      1.6.3
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -133,7 +133,7 @@
         .ccc-cms-retards table { width: 100%; border-collapse: collapse; }
         .ccc-cms-retards th { position: sticky; top: 0; z-index: 1; padding: 6px 10px; background: #fff; font-size: 13px; text-align: left; white-space: nowrap; }
         .ccc-cms-retards td { padding: 7px 10px; white-space: nowrap; }
-        .ccc-cms-retards tbody tr:nth-child(odd) { background: #f3f3f3; }
+        .ccc-cms-retards tbody tr:nth-child(odd) > td { background: #f3f3f3; }
         .ccc-cms-retards tr.masquee td:not(:last-child) { opacity: .45; }
         .ccc-cms-retards .ccc-cms-lien { font-size: 13px; }
         .ccc-cms-retards td.com { width: 30%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
