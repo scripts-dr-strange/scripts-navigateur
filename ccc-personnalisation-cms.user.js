@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.6.4
+// @version      1.6.5
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -795,11 +795,19 @@
         const enregistre = GM_getValue('retards', null);
         if (retards.enCours || (!force && enregistre && Date.now() - enregistre.le < RETARDS_VALABLES_MS && enregistre.jour === jourLocal(new Date()))) return;
         // Un seul onglet travaille à la fois
-        if (Date.now() - GM_getValue('retardsVerrou', 0) < 20000) { retards.message = 'Vérification en cours dans un autre onglet...'; rendreRetards(); return; }
+        if (Date.now() - GM_getValue('retardsVerrou', 0) < 20000) {
+            retards.message = 'Vérification en cours dans un autre onglet...';
+            rendreRetards();
+            // Repris ici si l'autre onglet se ferme sans finir
+            clearTimeout(retards.reprise);
+            retards.reprise = setTimeout(() => { if (retards) { retards.message = ''; rendreRetards(); verifierRetards(force && GM_getValue('retards', null)?.le === enregistre?.le); } }, 3000);
+            return;
+        }
         const verrouiller = () => { if (Date.now() - retards.verrou > 5000) GM_setValue('retardsVerrou', retards.verrou = Date.now()); };
         Object.assign(retards, { enCours: true, verrou: 0, erreur: '', message: 'Vérification...' });
         verrouiller();
-        const battement = setInterval(verrouiller, 5000);
+        const battement = setInterval(verrouiller, 5000), liberer = () => GM_setValue('retardsVerrou', 0);
+        addEventListener('pagehide', liberer);
         rendreRetards();
         try {
             const commandes = await listerEnTraitement(), aujourdhui = jourLocal(new Date());
@@ -844,7 +852,8 @@
             retards.erreur = `Vérification impossible : ${e.message}`;
         }
         clearInterval(battement);
-        GM_setValue('retardsVerrou', 0);
+        removeEventListener('pagehide', liberer);
+        liberer();
         Object.assign(retards, { enCours: false, message: '' });
         rendreRetards();
     }
