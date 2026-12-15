@@ -276,7 +276,7 @@
         .ccc-so-alerte { cursor: help; margin-right: 5px; font-size: 15px; }
         .ccc-so-table > thead { position: sticky; top: 0; z-index: 20; }
         .ccc-so-table > thead th { background: #ededed !important; }
-        .ccc-so-table > thead > tr:last-child > th { box-shadow: 0 2px 3px #0003; }
+        .ccc-so-table > thead > tr:first-child > th { box-shadow: 0 2px 3px #0003; }
         .ccc-so-table > tbody td.ccc-so-court { white-space: nowrap; }
         [data-ccc-bulle] { cursor: help; }
         .ccc-so-op { display: inline-block; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
@@ -507,6 +507,13 @@
         };
         table.classList.add('ccc-so-table');
         activerBulles();
+        // Ligne de filtres vide du CMS : inutile dans un en-tête fixe
+        for (const tr of [...table.tHead.rows].slice(1)) if (!tr.querySelector('input, select') && !texteDe(tr)) tr.style.display = 'none';
+        // Au défilement, le menu du site se fixe en haut : l'en-tête du tableau se cale dessous
+        const menu = document.querySelector('.new-navbar');
+        const caler = () => { table.tHead.style.top = `${menu && getComputedStyle(menu).position === 'fixed' ? Math.max(0, Math.round(menu.getBoundingClientRect().bottom)) : 0}px`; };
+        addEventListener('scroll', caler, { passive: true });
+        caler();
         const info = creer('span', { className: 'ccc-so-info' });
         const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
         const rappel = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Réafficher le dernier message', hidden: !GM_getValue('dernier', null), onclick: () => afficherResume(GM_getValue('dernier', null)) });
