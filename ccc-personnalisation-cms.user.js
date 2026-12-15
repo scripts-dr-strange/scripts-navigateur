@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.6.3
+// @version      1.6.4
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -125,7 +125,8 @@
         .ccc-cms-info.ok { color: #1d7a33; }
         .ccc-cms-aide { margin: 0 0 8px; font-size: 13px; opacity: .75; }
 
-        .ccc-cms-retards { box-sizing: border-box; margin: 0 0 22px; padding: 14px 20px; border-radius: ${ARRONDI_BLOC}; background: #fff; color: #222; }
+        .ccc-cms-retards ~ #datatable .dataTables_wrapper { padding-top: 0; }
+        .ccc-cms-retards { box-sizing: border-box; margin: 0 0 12px; padding: 12px 20px 8px; border-radius: ${ARRONDI_BLOC}; background: #fff; color: #222; }
         .ccc-cms-retards > div:first-child { display: flex; align-items: center; gap: 14px; min-height: 36px; }
         .ccc-cms-retards b { font-size: 16px; }
         .ccc-cms-retards .etat { margin-left: auto; }
@@ -136,6 +137,7 @@
         .ccc-cms-retards tbody tr:nth-child(odd) > td { background: #f3f3f3; }
         .ccc-cms-retards tr.masquee td:not(:last-child) { opacity: .45; }
         .ccc-cms-retards .ccc-cms-lien { font-size: 13px; }
+        .ccc-cms-retards .ccc-cms-lien svg { vertical-align: 0; }
         .ccc-cms-retards td.com { width: 30%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .ccc-cms-retards td span[class*="label-"] { display: inline-block; width: auto; }
         .ccc-cms-retards .fin { padding: 4px 10px; border-radius: 8px; background: #ff5a5a; color: #fff; }
@@ -744,7 +746,7 @@
             if (!zone) return;
             squelette = construireSquelette();
             zone.before(squelette);
-            if (chemin === '/admin/ecommerce/orders') isoler(() => poserRetards(squelette));
+            if (chemin === '/admin/ecommerce/orders') isoler(() => majRetards(squelette));
             // Prête quand les lignes ET les listes de filtres du CMS sont en place
             const table = await attendre(() => {
                 const t = zone.querySelector('.dataTables_wrapper table');
@@ -753,12 +755,12 @@
             if (!table) return;
             devoiler();
             memoriser(zone, table);
-            // Après la liste, pour ne pas la ralentir
-            if (retards) verifierRetards();
             // Filtre, tri, page suivante : les lignes sont redemandées au CMS, barres animées à leur place
             let secours;
             const finir = () => { clearTimeout(secours); table.classList.remove('ccc-cms-relit'); };
             unsafeWindow.jQuery(table).on('preXhr.dt', () => { table.classList.add('ccc-cms-relit'); clearTimeout(secours); secours = setTimeout(finir, ATTENTE_MAX_MS); }).on('draw.dt error.dt', finir);
+            // Après la liste, pour ne pas la ralentir. Droits relus dans le Sheets avant toute vérification
+            if (chemin === '/admin/ecommerce/orders') actualiser().then(() => { majRetards(zone); if (retards) return verifierRetards(); }).catch(e => console.error('[CCC personnalisation]', e));
         } finally { devoiler(); }
     }
 
@@ -847,6 +849,13 @@
         rendreRetards();
     }
 
+    // Réservé aux comptes autorisés pour les commentaires d'extensions
+    function majRetards(avant) {
+        const autorise = peutEcrire('series');
+        if (autorise && !retards) poserRetards(avant);
+        if (!autorise && retards) { retards.bloc.remove(); retards = null; }
+    }
+
     function poserRetards(avant) {
         const titre = creer('b'), etatTexte = creer('span', { className: 'ccc-cms-info etat' }), cadre = creer('div', { className: 'cadre' });
         const relire = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Actualiser', onclick: () => verifierRetards(true) });
@@ -854,11 +863,11 @@
         const plier = lien(() => { GM_setValue('retardsPlie', !GM_getValue('retardsPlie', false)); rendreRetards(); });
         const voir = lien(() => { retards.voirMasquees = !retards.voirMasquees; if (retards.voirMasquees) GM_setValue('retardsPlie', false); rendreRetards(); });
         const bloc = creer('div', { className: 'ccc-cms-retards' }, creer('div', {}, titre, voir, etatTexte, relire, plier), cadre);
-        retards = { titre, etatTexte, cadre, relire, plier, voir, voirMasquees: false, enCours: false, verrou: 0, message: '', erreur: '' };
+        retards = { bloc, titre, etatTexte, cadre, relire, plier, voir, voirMasquees: false, enCours: false, verrou: 0, message: '', erreur: '' };
         rendreRetards();
         avant.before(bloc);
-        GM_addValueChangeListener('retards', (_, __, ___, ailleurs) => { if (ailleurs) { retards.message = ''; rendreRetards(); } });
-        GM_addValueChangeListener('retardsMasquees', (_, __, ___, ailleurs) => { if (ailleurs) rendreRetards(); });
+        GM_addValueChangeListener('retards', (_, __, ___, ailleurs) => { if (ailleurs && retards) { retards.message = ''; rendreRetards(); } });
+        GM_addValueChangeListener('retardsMasquees', (_, __, ___, ailleurs) => { if (ailleurs && retards) rendreRetards(); });
     }
 
     // Commandes masquées sur ce Mac : numéro -> date du masquage
@@ -884,7 +893,7 @@
             || (d ? `Vérifié ${dateCourte(new Date(d.le), new Date()).replace(/^[AH]/, x => x.toLowerCase())}${d.illisibles ? ` - ${pl(d.illisibles, 'commande illisible', 'commandes illisibles')}` : ''}` : '');
         retards.etatTexte.classList.toggle('erreur', !retards.message && !!(retards.erreur || d?.illisibles));
         retards.relire.disabled = retards.enCours;
-        retards.plier.textContent = plie ? 'Déplier' : 'Replier';
+        retards.plier.innerHTML = `<svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${plie ? 'M2 3.5 5 6.5 8 3.5' : 'M2 6.5 5 3.5 8 6.5'}"/></svg> ${plie ? 'Déplier' : 'Replier'}`;
         retards.plier.style.display = lignes.length ? '' : 'none';
         retards.cadre.style.display = lignes.length && !plie ? '' : 'none';
         retards.voir.textContent = retards.voirMasquees ? 'Cacher les masquées' : `Voir ${pl(cachees.length, 'masquée', 'masquées')}`;
