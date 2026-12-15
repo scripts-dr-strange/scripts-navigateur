@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.5
+// @version      1.4.0
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -31,6 +31,7 @@
     const DELAI_MAX_MS = 45000;
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste s'affiche même si tout n'est pas chargé
     const APPEL_ANTICIPE_JOURS = 10;    // au-delà, la feuille Soudure est relue en entier
+    const CARTES_VISIBLES = 3;          // cartes en erreur affichées avant "+ X autres"
     const JOURS_SUIVI = 45;             // durée de suivi d'un oubli pour passer son commentaire en "OK"
 
     // =================== LOGIQUE (testée) ===================
@@ -170,24 +171,34 @@
         return { jours: [...jours].sort(), ajoutees: Object.keys(faces), completes: Object.keys(faces).filter(c => faces[c] > 1 || deja.has(c)), deja: [...deja], illisibles, perdus, uneFace, autres };
     }
 
-    // Textes courts ; corrigees = cartes complétées par un import plus récent
+    // { texte, certs, corrigee } ; corrigees = cartes complétées par un import plus récent
     function decrireAnomalies(a, corrigees) {
         const t = [], pl = (n, un, des) => `${n} ${n > 1 ? des : un}`;
+        const ajouter = (texte, certs = [], corrigee = false) => t.push({ texte, certs, corrigee });
         if (a.illisibles.length) {
             const f = a.illisibles.map(x => x.replace(/\.\w+$/, ''));
-            t.push(`${pl(f.length, 'carte non reconnue', 'cartes non reconnues')} (n° illisible) : ${f.length > 1 ? `${f[0]} à ${f.at(-1)}` : f[0]}`);
+            ajouter(`${pl(f.length, 'carte non reconnue', 'cartes non reconnues')} (n° illisible) : ${f.length > 1 ? `${f[0]} à ${f.at(-1)}` : f[0]}`);
         }
         const manque = [...new Set([...a.uneFace, ...a.perdus.map(p => p.cert).filter(Boolean)])];
-        const ouvertes = manque.filter(c => !corrigees.has(c));
-        if (ouvertes.length) t.push(`${pl(ouvertes.length, 'carte avec une face manquante', 'cartes avec une face manquante')} : ${ouvertes.slice(0, 5).join(', ')}${ouvertes.length > 5 ? '...' : ''}`);
-        if (manque.length > ouvertes.length) t.push(`${pl(manque.length - ouvertes.length, 'face manquante, corrigée', 'faces manquantes, corrigées')} par un import suivant`);
+        const ouvertes = manque.filter(c => !corrigees.has(c)), reglees = manque.filter(c => corrigees.has(c));
+        if (ouvertes.length) ajouter(pl(ouvertes.length, 'carte avec une face manquante', 'cartes avec une face manquante'), ouvertes);
+        if (reglees.length) ajouter(`${pl(reglees.length, 'face manquante, corrigée', 'faces manquantes, corrigées')} par un import suivant`, reglees, true);
         const sansCert = a.perdus.filter(p => !p.cert).length;
-        if (sansCert) t.push(`${pl(sansCert, 'photo ignorée', 'photos ignorées')} sans explication`);
-        if (a.deja.length) t.push(a.ajoutees.length
-            ? `${pl(a.deja.length, 'carte avait déjà ses scans', 'cartes avaient déjà leurs scans')}`
-            : `Import en double (${pl(a.deja.length, 'carte', 'cartes')} déjà scannée${a.deja.length > 1 ? 's' : ''})`);
-        if (a.autres.length) t.push(`${pl(a.autres.length, 'autre erreur', 'autres erreurs')} : ${a.autres[0].slice(0, 90)}`);
+        if (sansCert) ajouter(`${pl(sansCert, 'photo ignorée', 'photos ignorées')} sans explication`);
+        if (a.deja.length) ajouter(a.ajoutees.length
+            ? pl(a.deja.length, 'carte avait déjà ses scans', 'cartes avaient déjà leurs scans')
+            : `Import en double (${pl(a.deja.length, 'carte', 'cartes')} déjà scannée${a.deja.length > 1 ? 's' : ''})`, a.deja);
+        if (a.autres.length) ajouter(`${pl(a.autres.length, 'autre erreur', 'autres erreurs')} : ${a.autres[0].slice(0, 90)}`,
+            [...new Set(a.autres.flatMap(x => x.match(/\b\d{9}\b/g) || []))]);
         return t;
+    }
+
+    const anomalieEnTexte = a => a.texte + (a.certs.length ? ` : ${a.certs.slice(0, 5).join(', ')}${a.certs.length > 5 ? '...' : ''}` : '');
+
+    function jourOuvrePrecedent(jour) {
+        const d = new Date(`${jour}T12:00:00`);
+        do d.setDate(d.getDate() - 1); while (!estOuvre(d));
+        return jourDe(d);
     }
 
     function ligneEnAnomalie(ligne, a) {
@@ -333,7 +344,13 @@
         @media (prefers-reduced-motion: reduce) { .ccc-so-squelette i { animation: none; } }
         .ccc-so-info.erreur { color: #c00; font-weight: 600; }
         .ccc-so-anomalies { float: right; max-width: 60%; text-align: right; color: #d00000; font-weight: 600; }
-        .ccc-so-anomalies.reglee { color: #8a6d00; font-weight: 400; }
+        .ccc-so-anomalie.reglee { color: #8a6d00; font-weight: 400; }
+        .ccc-so-anomalie a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+        .ccc-so-anomalie a:hover { color: #2b3c55; }
+        .ccc-so-carte { display: inline-block; margin-right: 10px; white-space: nowrap; font-weight: 400; }
+        .ccc-so-cde > i { display: inline-block; width: 112px; height: 10px; border-radius: 5px; vertical-align: middle; background: linear-gradient(90deg, #dfe3e8 25%, #f1f3f6 50%, #dfe3e8 75%) 0 0 / 300% 100%; animation: ccc-so-onde 1.4s linear infinite; }
+        .ccc-so-plus { border: 0; padding: 0; background: none; color: inherit; font-weight: 400; text-decoration: underline; white-space: nowrap; }
+        .ccc-so-panneau .ccc-so-anomalie { margin: 0 0 3px; font-size: 13px; line-height: 1.5; }
         .ccc-so-logs { max-height: 420px; overflow: auto; margin: 0; padding: 8px; background: #fff; border: 1px solid #999; font: 12px/1.5 Menlo, monospace; white-space: pre-wrap; }
         .ccc-so-logs mark { display: block; background: #ffb3b3; color: #900; font-weight: 600; }
         .ccc-so-voile { position: fixed; inset: 0; background: #0007; z-index: 99999; display: flex; align-items: center; justify-content: center; }
@@ -385,10 +402,77 @@
             // Cartes complétées par un import plus récent
             const corrigees = new Set(connus.filter(([id]) => +id > i.id).flatMap(([, a]) => a.completes));
             i.anomalies = decrireAnomalies(i.analyse, corrigees);
-            i.ouvert = !i.anomalies.every(t => /corrigées? par un import suivant/.test(t));
-            if (!i.termine && Date.now() - i.cree > IMPORT_BLOQUE_MIN * 60000) { i.anomalies.unshift('Import jamais terminé'); i.ouvert = true; }
+            i.ouvert = i.anomalies.some(x => !x.corrigee);
+            if (!i.termine && Date.now() - i.cree > IMPORT_BLOQUE_MIN * 60000) { i.anomalies.unshift({ texte: 'Import jamais terminé', certs: [] }); i.ouvert = true; }
         }
         return imports;
+    }
+
+    // ---- Commande d'une carte en erreur, d'après son n° de certification ----
+    // Chaque recherche dans "Liste des cartes" prend environ 5 s au CMS : une seule à la fois, par journée entière
+    // dès 3 cartes, et le résultat est gardé (une carte ne change pas de commande)
+    async function chercherCartes(colonne, valeur, nombre) {
+        const r = await fetch(`${RACINE}/admin/card-order-items`, {
+            method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(DELAI_MAX_MS), headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: new URLSearchParams({ _dt: 'CardOrderItemListDatatable', draw: 1, start: 0, length: nombre, [`columns[${colonne}][search][value]`]: valeur }),
+        });
+        const res = {};
+        for (const c of (await r.json()).data || []) {
+            const cert = String(c.certificationCode).replace(/<[^>]*>/g, '').replace(/\D/g, ''), n = String(c.orderNumber).match(/orders\/(\d+)/)?.[1];
+            if (cert && n) res[cert] = n;
+        }
+        return res;
+    }
+    const COLONNE_CERT = 3, COLONNE_CERTIFIEE_LE = 5;
+
+    const casesCommande = new Map(); // certification -> emplacements à compléter
+    function remplirCommandes(certs, trouvees, definitif) {
+        for (const c of certs) for (const e of casesCommande.get(c) || []) {
+            if (trouvees[c]) e.replaceChildren('commande ', lienExterne(urlCommande(trouvees[c]), trouvees[c]));
+            else if (definitif) e.replaceChildren('commande introuvable');
+        }
+    }
+
+    let fileCommandes = Promise.resolve();
+    function trouverCommandes(imports) {
+        const tache = async () => {
+            for (const i of imports) {
+                const certs = [...new Set(i.anomalies.flatMap(a => a.certs))], connues = GM_getValue('cartes', {});
+                let reste = certs.filter(c => !connues[c]);
+                const retenir = lot => {
+                    const utiles = Object.fromEntries(reste.filter(c => lot[c]).map(c => [c, lot[c]]));
+                    Object.assign(connues, utiles);
+                    GM_setValue('cartes', Object.fromEntries(Object.entries({ ...GM_getValue('cartes', {}), ...utiles }).slice(-3000)));
+                    reste = reste.filter(c => !connues[c]);
+                    remplirCommandes(certs, connues);
+                };
+                remplirCommandes(certs, connues);
+                try {
+                    let jour = i.jours.at(-1);
+                    for (let k = 0; k < 2 && jour && reste.length >= 3; k++, jour = jourOuvrePrecedent(jour)) retenir(await chercherCartes(COLONNE_CERTIFIEE_LE, jour, 3000));
+                    for (const c of reste.slice(0, 10)) retenir(await chercherCartes(COLONNE_CERT, c, 1));
+                } catch (e) { console.warn('[CCC scans oubliés] commandes des cartes en erreur', e); }
+                remplirCommandes(certs, connues, true);
+            }
+        };
+        fileCommandes = fileCommandes.then(tache, tache);
+    }
+
+    const lienExterne = (href, texte) => creer('a', { href, target: '_blank', rel: 'noopener', textContent: texte });
+
+    // Texte de l'anomalie, puis chaque carte : certification et commande cliquables
+    function afficherAnomalie(a, classe) {
+        const bloc = creer('div', { className: `ccc-so-anomalie ${classe}` }, `⚠️ ${a.texte}${a.certs.length ? ' : ' : ''}`);
+        const cartes = a.certs.map(c => {
+            const cde = creer('span', { className: 'ccc-so-cde' }, creer('i'));
+            if (!casesCommande.has(c)) casesCommande.set(c, new Set());
+            casesCommande.get(c).add(cde);
+            return creer('span', { className: 'ccc-so-carte' }, lienExterne(`https://cccgrading.com/c/${c}`, c), ' (', cde, ')');
+        });
+        bloc.append(...cartes.slice(0, CARTES_VISIBLES));
+        const autres = cartes.slice(CARTES_VISIBLES);
+        if (autres.length) bloc.append(creer('button', { type: 'button', className: 'ccc-so-plus', textContent: `+ ${autres.length} autre${autres.length > 1 ? 's' : ''}`, onclick: e => e.currentTarget.replaceWith(...autres) }));
+        return bloc;
     }
 
     function extraireLignesImports(racine) {
@@ -524,17 +608,15 @@
 
     // ================= PAGE "HISTORIQUE DES IMPORTS" =================
     function pageImports(table) {
-        let parId = {};
         async function annoter() {
             const lignes = extraireLignesImports(document).filter(i => !i.tr.dataset.cccSo);
             if (!lignes.length) return;
             lignes.forEach(i => { i.tr.dataset.cccSo = '1'; });
             try {
-                for (const i of await lireImports(lignes)) {
-                    parId[i.id] = i;
-                    if (i.anomalies.length) i.tr.cells[2].prepend(creer('span', { className: `ccc-so-anomalies${i.ouvert ? '' : ' reglee'}`, textContent: `⚠️ ${i.anomalies.join(' / ')}` }));
-                }
+                const enErreur = (await lireImports(lignes)).filter(i => i.anomalies.length);
+                for (const i of enErreur) i.tr.cells[2].prepend(creer('div', { className: 'ccc-so-anomalies' }, ...i.anomalies.map(a => afficherAnomalie(a, a.corrigee ? 'reglee' : ''))));
                 surlignerLogs();
+                trouverCommandes(enErreur.filter(i => i.anomalies.some(a => a.certs.length)));
             } catch (e) { console.warn('[CCC scans oubliés]', e); }
         }
         // Un textarea ne peut pas être surligné : il est remplacé par un bloc de même contenu
@@ -666,7 +748,7 @@
         function afficherPanneau(lignes, commandes, imports) {
             const ligne = (texte, classe = '') => creer('p', { className: classe, textContent: texte });
             const i = imports[0], quand = dateCourte(i.cree, new Date(), true);
-            const erreurs = i.anomalies.length ? i.anomalies.map(t => ligne(`⚠️ ${t}`, i.ouvert ? 'erreur' : ''))
+            const erreurs = i.anomalies.length ? i.anomalies.map(a => afficherAnomalie(a, a.corrigee ? 'reglee' : 'erreur'))
                 : [ligne(i.termine ? 'Aucune erreur' : 'Import en cours...', i.termine ? 'ok' : '')];
             const gauche = creer('div', {}, creer('h5', { textContent: TITRES_PANNEAU[0] }), ...erreurs,
                 creer('p', {}, creer('a', { href: `${RACINE}/admin/card-scan-imports`, textContent: `Import : ${quand}` })));
@@ -685,6 +767,7 @@
                         ...garder.map(k => l.tr.cells[k].cloneNode(true))))))));
             } else droite.append(ligne('Aucune', 'ok'));
             panneau.replaceChildren(gauche, droite);
+            if (i.anomalies.some(a => a.certs.length)) trouverCommandes([i]);
             panneau.dataset.ultra = ultra.length;
 
             const recherche = table.closest('.dataTables_wrapper').querySelector('.dataTables_filter');
@@ -970,7 +1053,7 @@
             for (const l of r.lignes) if (!estOubli(l) && l.alertes.length) verif.set(l.commande, `${l.commande} : ${l.alertes.join(' / ')}`);
             ajouter('⚠️ AUTRES POINTS À VÉRIFIER', [...verif.values()]);
             ajouter('📥 ANOMALIES DES DERNIERS IMPORTS', r.imports.slice(0, NB_IMPORTS_RESUME).filter(i => i.ouvert)
-                .map(i => `${i.cree.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} : ${i.anomalies.join(' / ')}`));
+                .map(i => `${i.cree.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} : ${i.anomalies.map(anomalieEnTexte).join(' / ')}`));
             const dernierImport = r.imports.find(i => i.termine);
             if (dernierImport && (!r.derniere || jourDe(r.derniere) < jourDe(dernierImport.cree))) ajouter('⚠️ FEUILLE SOUDURE', ["Pas de soudure enregistrée le jour du dernier import : la feuille n'est peut-être pas à jour"]);
             ajouter('✅ SCANS RETROUVÉS (commentaire passé en OK)', clos);
@@ -985,8 +1068,8 @@
         function afficherResume(message) {
             if (!message) return;
             GM_setClipboard(message.texte, 'text');
-            // Numéros de commande cliquables
-            const corps = message.texte.split(/(\b\d{6}\b(?= :))/).map(m => /^\d{6}$/.test(m) ? creer('a', { href: urlCommande(m), target: '_blank', textContent: m }) : m);
+            // Numéros de commande et de certification cliquables
+            const corps = message.texte.split(/(\b\d{6}\b(?= :)|\b\d{9}\b)/).map(m => /^\d{6}$/.test(m) ? lienExterne(urlCommande(m), m) : /^\d{9}$/.test(m) ? lienExterne(`https://cccgrading.com/c/${m}`, m) : m);
             ouvrirPop(`Scans oubliés - analyse : ${dateCourte(new Date(message.le), new Date(), true)}`, corps, fermer => [creer('span', { className: 'ccc-so-info', textContent: 'Copié dans le presse-papiers.' }),
                 creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Fermer', onclick: fermer })]);
         }
