@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.2.0
+// @version      1.2.1
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -412,7 +412,8 @@
         const cache = GM_getValue('commandes', {}), res = {};
         await enParallele(numeros, async n => {
             const c = cache[n];
-            if (!frais && c && Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000) { res[n] = avecDate(c); return; }
+            // Une date de fin qui n'est pas un nombre vient d'une version antérieure : on relit la commande
+            if (!frais && c && (c.fin === null || typeof c.fin === 'number') && Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000) { res[n] = avecDate(c); return; }
             if (frais || !lecturesEnCours.has(n)) lecturesEnCours.set(n, lirePage(urlCommande(n)).then(extraireCommande));
             const lecture = lecturesEnCours.get(n);
             try { res[n] = avecDate(await lecture); } catch (e) {
@@ -425,7 +426,9 @@
     }
 
     function garderCommandes(commandes) {
-        const tout = { ...GM_getValue('commandes', {}), ...commandes };
+        // Tampermonkey ne sait pas enregistrer une Date : on garde un nombre
+        const aGarder = Object.fromEntries(Object.entries(commandes).map(([n, c]) => [n, { ...c, fin: c.fin ? +c.fin : null }]));
+        const tout = { ...GM_getValue('commandes', {}), ...aGarder };
         GM_setValue('commandes', Object.fromEntries(Object.entries(tout).filter(([, c]) => Date.now() - c.lu < CACHE_COMMANDE_MIN * 60000)));
     }
 
