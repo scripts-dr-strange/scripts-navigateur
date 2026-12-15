@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -226,6 +226,20 @@
         return new DOMParser().parseFromString(await r.text(), 'text/html');
     }
 
+    // Le CMS construit ou pagine ses tableaux après le chargement de la page : on attend qu'ils soient prêts
+    async function attendreTableau() {
+        for (const debut = Date.now(); Date.now() - debut < DELAI_MAX_MS;) {
+            const table = document.querySelector('.dataTables_wrapper table');
+            if (table?.tHead?.rows.length && table.tBodies.length) {
+                const dt = unsafeWindow.jQuery?.fn?.dataTable;
+                if (!dt || dt.isDataTable(table)) return table;
+            }
+            await new Promise(r => setTimeout(r, 200));
+        }
+        console.warn('[CCC scans oubliés] tableau introuvable sur cette page');
+        return null;
+    }
+
     async function enParallele(liste, action) {
         const file = [...liste];
         await Promise.all(Array.from({ length: REQUETES_PARALLELES }, async () => {
@@ -406,7 +420,7 @@
     }
 
     // ================= PAGE "HISTORIQUE DES IMPORTS" =================
-    function pageImports() {
+    function pageImports(table) {
         let parId = {};
         async function annoter() {
             const lignes = extraireLignesImports(document).filter(i => !i.tr.dataset.cccSo);
@@ -431,16 +445,13 @@
                 if (premier) bloc.scrollTop = premier.offsetTop - bloc.offsetTop - 40;
             }
         }
-        const corps = document.querySelector('table tbody');
-        if (!corps) return;
+        const corps = table.tBodies[0];
         new MutationObserver(() => { surlignerLogs(); annoter(); }).observe(corps, { childList: true });
         annoter();
     }
 
     // ================= PAGE "SCANS EN ATTENTE" =================
-    function pageScans() {
-        const table = document.querySelector('table.data-table') || document.querySelector('table');
-        if (!table) return;
+    function pageScans(table) {
         const LEGENDE = { rose: ['#ffc9e3', 'Scan oublié'], rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'], noir: ['#1c1c1c', 'Oublié, déjà expédiée ou terminée'], bleu: ['#cfe6ff', 'Pas encore soudée'] };
         const info = creer('span', { className: 'ccc-so-info' });
         const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
@@ -522,7 +533,7 @@
         }
 
         async function listerImports() {
-            return extraireLignesImports(await lirePage(`${RACINE}/admin/card-scan-imports`)).slice(0, NB_IMPORTS_LUS);
+            return extraireLignesImports(await lirePage(`${RACINE}/admin/card-scan-imports`)).sort((x, y) => y.id - x.id).slice(0, NB_IMPORTS_LUS);
         }
 
         const estOubli = l => ['rose', 'rouge', 'noir'].includes(l.etat);
@@ -659,6 +670,9 @@
         actualiser();
     }
 
-    if (/card-scan-imports/.test(location.pathname)) pageImports();
-    else pageScans();
+    attendreTableau().then(table => {
+        if (!table) return;
+        if (/card-scan-imports/.test(location.pathname)) pageImports(table);
+        else pageScans(table);
+    });
 })();
