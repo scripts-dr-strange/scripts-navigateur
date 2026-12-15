@@ -243,6 +243,7 @@
         .ccc-so-barre { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
         .ccc-so-legende { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
         .ccc-so-legende i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; }
+        .ccc-so-barre [hidden] { display: none !important; }
         .ccc-so-info { font-size: 13px; }
         .ccc-so-info.erreur { color: #c00; font-weight: 600; }
         .ccc-so-anomalies { float: right; max-width: 60%; text-align: right; color: #d00000; font-weight: 600; }
@@ -620,7 +621,9 @@
         function resumer(r, parCommande, { nouveaux, remplaces, echecs, clos }) {
             const sections = [], ajouter = (titre, l) => { if (l.length) sections.push(`${titre}\n${l.map(x => `  • ${x}`).join('\n')}`); };
             const decrire = filtre => [...parCommande].filter(([n, c]) => filtre(c[0], r.commandes[n])).map(([n, c]) => {
-                const pos = c.map(l => r.commandes[n].positions[l.cert]).filter(Boolean);
+                const rang = l => r.commandes[n].positions[l.cert];
+                c.sort((x, y) => rang(x) - rang(y));
+                const pos = c.map(rang).filter(Boolean);
                 return `${n} : ${pos.length ? `${formaterPositions(pos)} - ` : ''}${formaterNoms(c.map(l => l.nom))}${nouveaux.has(n) ? ' (commentaire ajouté)' : ''}`;
             });
             const avancee = c => c.suivi || c.contacte;
