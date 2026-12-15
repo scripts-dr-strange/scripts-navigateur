@@ -305,6 +305,7 @@
         .ccc-so-info { font-size: 13px; }
         .ccc-so-barre > .ccc-so-info { flex: 0 0 100%; min-height: 20px; }
         html.ccc-so-charge #datatable { display: none; }
+        #datatable > .dataTables_wrapper { padding-top: 10px !important; }
         .ccc-so-haut { display: flex; align-items: flex-end; gap: 32px; margin: 4px 0 16px; }
         .ccc-so-haut > .dataTables_filter { flex: 0 0 auto; margin: 0 !important; }
         .ccc-so-panneau { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 32px; }
@@ -649,7 +650,7 @@
             return r;
         }
 
-        // ---- À gauche de la recherche : dernier import et Ultra-Express encore là ----
+        // ---- À gauche de la recherche : dernier import et Ultra-Express sans scan ----
         const TITRES_PANNEAU = ['Erreurs du dernier import :', 'Ultra-Express à vérifier avant leur départ :'];
         const panneau = creer('div', { className: 'ccc-so-panneau' });
 
@@ -661,11 +662,9 @@
             const gauche = creer('div', {}, creer('h5', { textContent: TITRES_PANNEAU[0] }), ...erreurs,
                 creer('p', {}, creer('a', { href: `${RACINE}/admin/card-scan-imports`, textContent: `Import : ${quand}` })));
 
-            // Les commandes déjà parties ne peuvent plus être vérifiées : elles restent seulement dans la liste
-            const ultra = lignes.filter(l => {
-                const c = commandes[l.commande];
-                return /_ultra-express/.test(c?.mode?.classe || '') && !c.expediee && !c.terminee && !c.annulee;
-            });
+            // "Expédiée" dans le CMS ne veut pas dire partie : le colis attend la collecte du jour.
+            // En noir (import passé sans le scan), il est trop tard : la carte reste seulement dans la liste.
+            const ultra = lignes.filter(l => /_ultra-express/.test(commandes[l.commande]?.mode?.classe || '') && !['noir', 'inconnu'].includes(l.etat));
             const droite = creer('div', {}, creer('h5', { textContent: TITRES_PANNEAU[1] }));
             if (ultra.length) {
                 const entetes = [...table.tHead.rows[0].cells];
