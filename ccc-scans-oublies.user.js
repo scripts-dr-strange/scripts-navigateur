@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.2
+// @version      1.3.3
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -553,7 +553,8 @@
     // ================= PAGE "SCANS EN ATTENTE" =================
     async function pageScans() {
         const LEGENDE = {
-            blanc: ['#fff', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
+            // Les lignes sans état alternent blanc et gris clair
+            blanc: ['linear-gradient(135deg, #fff 50%, #d9d9d9 50%)', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
             bleu: ['#cfe6ff', 'Gradée la veille ou +. Pas encore soudée.'],
             rose: ['#ffc9e3', 'Scan oublié'],
             rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'],
