@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.2.2
+// @version      1.3.0
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -305,6 +305,19 @@
         .ccc-so-info { font-size: 13px; }
         .ccc-so-barre > .ccc-so-info { flex: 0 0 100%; min-height: 20px; }
         html.ccc-so-charge #datatable { display: none; }
+        .ccc-so-haut { display: flex; align-items: flex-end; gap: 32px; margin: 4px 0 16px; }
+        .ccc-so-haut > .dataTables_filter { flex: 0 0 auto; margin: 0 !important; }
+        .ccc-so-panneau { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 32px; }
+        .ccc-so-panneau > div:first-child { flex: 0 1 300px; min-width: 200px; }
+        .ccc-so-panneau > div:last-child { flex: 1 1 auto; min-width: 0; }
+        .ccc-so-panneau h5 { margin: 0 0 7px; font-size: 14px; font-weight: 600; }
+        .ccc-so-panneau p { margin: 0 0 3px; font-size: 13px; line-height: 1.4; }
+        .ccc-so-panneau .ok { color: #1d7a33; }
+        .ccc-so-panneau .erreur { color: #d00000; font-weight: 600; }
+        .ccc-so-ultra { max-height: 250px; overflow: auto; }
+        .ccc-so-ultra table { width: auto; font-size: 13px; border-collapse: collapse; }
+        .ccc-so-ultra th { padding: 2px 11px; font-size: 12px; font-weight: 400; opacity: .7; white-space: nowrap; }
+        .ccc-so-ultra td { padding: 5px 11px; background: #fff; border-bottom: 3px solid #ededed; white-space: nowrap; }
         .ccc-so-squelette table { table-layout: fixed; }
         .ccc-so-squelette td { vertical-align: middle !important; }
         .ccc-so-squelette i { display: block; height: 11px; border-radius: 6px; background: linear-gradient(90deg, #dfe3e8 25%, #f1f3f6 50%, #dfe3e8 75%) 0 0 / 300% 100%; animation: ccc-so-onde 1.4s linear infinite; }
@@ -579,7 +592,7 @@
         function construireSquelette() {
             const g = GM_getValue('gabarit', null) || {
                 titres: ['Commande n°', 'Fin trait.', 'Traitement', 'Nº certif.', 'Certifié le', 'Certifié par', 'Soudée le', 'Soudée par', 'Jeu', 'Langue', 'Nom', 'Ext.', 'Code', 'Nº ext.', 'S.1', 'S.2', 'Note finale', 'VD', 'Actions'],
-                largeurs: [], haut: 75, entete: 60, ligne: 52, nombre: 20,
+                largeurs: [], haut: 110, entete: 60, ligne: 52, nombre: 20,
             };
             const total = g.largeurs.reduce((a, b) => a + b, 0), vide = [14, 15];
             const t = creer('table', { className: 'table table-striped table-bordered data-table no-footer dataTable' },
@@ -596,7 +609,15 @@
                 })));
             t.tHead.rows[0].style.height = `${g.entete}px`;
             const d = creer('div', { className: 'ccc-so-squelette' }, t);
-            d.style.paddingTop = `${g.haut}px`;
+            d.style.cssText = `position: relative; padding-top: ${g.haut}px`;
+            const attente = (titre, n) => creer('div', {}, creer('h5', { textContent: titre }), ...Array.from({ length: n }, (_, k) => {
+                const b = creer('i');
+                b.style.cssText = `width: ${n > 1 ? 90 - k % 3 * 6 : 60}%; margin: 9px 0 ${n > 1 ? 18 : 9}px`;
+                return b;
+            }));
+            const p = creer('div', { className: 'ccc-so-panneau' }, attente('Erreurs du dernier import :', 1), attente('Ultra-Express à vérifier avant leur départ :', Math.min((g.ultra || 0) + 1, 7)));
+            p.style.cssText = `position: absolute; top: 4px; left: 0; right: 260px; max-height: ${g.haut - 8}px; overflow: hidden`;
+            d.prepend(p);
             d.setAttribute('aria-busy', 'true');
             return d;
         }
@@ -606,6 +627,7 @@
             if (!lignes.length || !e.offsetWidth || !e.querySelector('.ccc-so-col')) return;
             const hauteurs = lignes.map(tr => tr.offsetHeight).sort((a, b) => a - b);
             GM_setValue('gabarit', {
+                ultra: +panneau.dataset.ultra || 0,
                 titres: [...e.cells].map(texteDe), largeurs: [...e.cells].map(c => c.offsetWidth), nombre,
                 haut: Math.round(table.getBoundingClientRect().top - zone.getBoundingClientRect().top), entete: e.offsetHeight, ligne: hauteurs[hauteurs.length >> 1],
             });
@@ -625,6 +647,44 @@
             // Les erreurs sont traitées au moment où le résultat est utilisé
             for (const x of [r.soudures, r.commandes, r.imports]) x?.catch(() => {});
             return r;
+        }
+
+        // ---- À gauche de la recherche : dernier import et Ultra-Express encore là ----
+        const TITRES_PANNEAU = ['Erreurs du dernier import :', 'Ultra-Express à vérifier avant leur départ :'];
+        const panneau = creer('div', { className: 'ccc-so-panneau' });
+
+        function afficherPanneau(lignes, commandes, imports) {
+            const ligne = (texte, classe = '') => creer('p', { className: classe, textContent: texte });
+            const i = imports[0], quand = dateCourte(i.cree, new Date(), true);
+            const erreurs = i.anomalies.length ? i.anomalies.map(t => ligne(`⚠️ ${t}`, i.ouvert ? 'erreur' : ''))
+                : [ligne(i.termine ? 'Aucune erreur' : 'Import en cours...', i.termine ? 'ok' : '')];
+            const gauche = creer('div', {}, creer('h5', { textContent: TITRES_PANNEAU[0] }), ...erreurs,
+                creer('p', {}, creer('a', { href: `${RACINE}/admin/card-scan-imports`, textContent: `Import : ${quand}` })));
+
+            // Les commandes déjà parties ne peuvent plus être vérifiées : elles restent seulement dans la liste
+            const ultra = lignes.filter(l => {
+                const c = commandes[l.commande];
+                return /_ultra-express/.test(c?.mode?.classe || '') && !c.expediee && !c.terminee && !c.annulee;
+            });
+            const droite = creer('div', {}, creer('h5', { textContent: TITRES_PANNEAU[1] }));
+            if (ultra.length) {
+                const entetes = [...table.tHead.rows[0].cells];
+                // Colonnes secondaires et poubelle laissées de côté pour tenir à côté de la recherche
+                const garder = entetes.map((e, k) => /^(jeu|game|langue|language|s\.\d|actions?)$/i.test(texteDe(e)) ? -1 : k).filter(k => k >= 0);
+                droite.append(creer('div', { className: 'ccc-so-ultra' }, creer('table', {},
+                    creer('thead', {}, creer('tr', {}, ...garder.map(k => creer('th', { textContent: texteDe(entetes[k]) })))),
+                    creer('tbody', {}, ...ultra.map(l => creer('tr', { className: l.tr.className.match(/ccc-so-\w+/)?.[0] || '' },
+                        ...garder.map(k => l.tr.cells[k].cloneNode(true))))))));
+            } else droite.append(ligne('Aucune', 'ok'));
+            panneau.replaceChildren(gauche, droite);
+            panneau.dataset.ultra = ultra.length;
+
+            const recherche = table.closest('.dataTables_wrapper').querySelector('.dataTables_filter');
+            if (!panneau.isConnected) {
+                const haut = creer('div', { className: 'ccc-so-haut' });
+                (recherche || table).before(haut);
+                haut.append(panneau, ...(recherche ? [recherche] : []));
+            }
         }
 
         function dire(t, erreur) { info.textContent = t; info.classList.toggle('erreur', !!erreur); }
@@ -754,6 +814,7 @@
             if (s.e) { ajouterColonnes(lignes, commandes); throw s.e; }
             Object.assign(memoire, { s: s.v, verifiees: new Set(numeros), pret: true });
             appliquer(lignes);
+            afficherPanneau(lignes, memoire.commandes, imports);
             return { lignes, commandes: memoire.commandes, imports, operateurs: s.v.operateurs, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
         }
 
@@ -864,6 +925,7 @@
                 garderCommandes(r.commandes);
                 ajouterColonnes(r.lignes, r.commandes, r.operateurs);
                 colorer(r.lignes);
+                afficherPanneau(r.lignes, r.commandes, r.imports);
                 resumer(r, parCommande, { nouveaux, remplaces, echecs, clos });
                 dire(`Analyse terminée à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
             } catch (e) {
