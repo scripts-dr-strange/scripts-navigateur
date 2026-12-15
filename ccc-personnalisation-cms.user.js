@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.2
+// @version      1.4.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -26,7 +26,8 @@
     const ARRONDI_BLOC = '10px';        // blocs blancs qui les contiennent : plus l'élément est grand, plus l'arrondi doit l'être pour sembler identique
     const TITRE_EXTENSION = 'Spécificité série';   // affiché après le jeu et le nom de l'extension
     const TITRE_BLOC = 'Spécificité bloc';
-    const COLONNES = [['Défaut', 'Petit poc (bordure droite)'], ['Autre info ?', 'Recto'], ['Impact', '9.5 à 9 le plus souvent'], ['Fréquence', '30%']];   // titre, exemple
+    const COLONNES = [['Défaut', 'Ex : Petit poc (bordure droite)'], ['Autre info ?', 'Ex : Recto'], ['Impact', 'Ex : 9.5 à 9 le plus souvent'], ['Fréquence', 'Ex : 30%'],
+        ['Seulement ces cartes', 'Toutes, ou : Mew, Pikachu']];   // titre, exemple grisé
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste du CMS s'affiche quoi qu'il arrive
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
@@ -105,7 +106,7 @@
         .ccc-cms-lien:hover, .ccc-cms-lien:focus-visible { color: #14587f; }
         .ccc-cms-fiche { margin-top: 24px; }
         .ccc-cms-grille { display: grid; gap: 6px; margin-bottom: 8px; }
-        .ccc-cms-rang { display: grid; grid-template-columns: 2.3fr 1.2fr 1.8fr 1fr 26px; gap: 6px; align-items: center; }
+        .ccc-cms-rang { display: grid; grid-template-columns: 2.1fr 1.1fr 1.7fr .8fr 1.7fr 26px; gap: 6px; align-items: center; }
         .ccc-cms-rang > b { font-size: 13px; font-weight: 600; }
         .ccc-cms-rang > input { box-sizing: border-box; width: 100%; min-width: 0; height: 36px; padding: 6px 9px; border: 1px solid #999; border-radius: ${ARRONDI}; background: #fff; color: #222; font-family: inherit; font-size: 14px; }
         .ccc-cms-rang > input::placeholder, .ccc-cms-libre::placeholder { color: #222; opacity: .35; }
@@ -113,7 +114,7 @@
         .ccc-cms-retirer:hover, .ccc-cms-retirer:focus-visible { color: #d00000; }
         .ccc-cms-sous { margin: 16px 0 5px; font-size: 13px; font-weight: 600; }
         textarea.ccc-cms-libre.ccc-cms-libre { min-height: 90px; }
-        .ccc-cms-pop.large { width: min(960px, 94vw); }
+        .ccc-cms-pop.large { width: min(1120px, 94vw); }
         .ccc-cms-fiche textarea, .ccc-cms-pop textarea { display: block; box-sizing: border-box; width: 100%; min-height: 170px; padding: 10px 12px; border: 1px solid #999; border-radius: ${ARRONDI}; background: #fff; color: #222; font-family: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
         .ccc-cms-pied { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px; }
         .ccc-cms-info { font-size: 13px; }
@@ -152,7 +153,7 @@
     // Sans puces vides à la fin
     const sansPucesVides = t => normaliser(normaliser(t).replace(/(?:(?:^|\n)\s*[-*•]?)+$/, ''));
 
-    // Commentaire d'extension, enregistré en texte lisible dans le Sheets : une ligne "| défaut | info | impact | fréquence |"
+    // Commentaire d'extension, enregistré en texte lisible dans le Sheets : une ligne "| défaut | info | impact | fréquence | cartes |" (cartes : facultatif)
     // par défaut d'usine, puis la saisie libre
     function decouper(texte) {
         // Titre proposé par la version 1.0.0
@@ -165,23 +166,37 @@
     }
 
     function assembler(defauts, libre) {
-        const lignes = defauts.map(d => d.map(x => String(x).replace(/\|/g, '/').replace(/\s+/g, ' ').trim())).filter(d => d.some(Boolean)).map(d => `| ${d.join(' | ')} |`);
+        const lignes = defauts.map(d => d.map(x => String(x).replace(/\|/g, '/').replace(/\s+/g, ' ').trim()))
+            .filter(d => d.slice(0, 4).some(Boolean)).map(d => `| ${(d[4] ? d : d.slice(0, 4)).join(' | ')} |`);
         return [lignes.join('\n'), sansPucesVides(libre)].filter(Boolean).join('\n\n');
     }
 
     // "30%" ou "30" -> "30% des cartes" ; un texte libre ("rare") reste tel quel
     const frequence = f => /^\d[\d\s.,àa-]*%?$/.test(f) ? `${f.replace(/\s*%$/, '')}% des cartes` : /%$/.test(f) ? `${f} des cartes` : f;
 
-    function phrase([defaut, info, impact, freq]) {
-        const joindre = (...x) => x.filter(Boolean).join(' - ');
-        return `• ${[joindre(defaut, info), joindre(impact, freq && frequence(freq))].filter(Boolean).join(' = ')}`;
+    // Filtre de cartes : "Mew, Pikachu". Mots entiers, sans tenir compte des majuscules ni des accents :
+    // "Mew" convient à "Mew ex", pas à "Mewtwo"
+    const enMots = t => ` ${String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+    const nomsFiltre = filtre => String(filtre || '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
+    function concerne(filtre, carte) {
+        const noms = nomsFiltre(filtre).map(enMots).filter(x => x.trim());
+        return !noms.length || noms.some(x => enMots(carte).includes(x));
     }
 
-    // Texte tel qu'il est montré
-    function texteAffiche(type, texte) {
+    // "15% des cartes: Défaut - Info = Impact"
+    function phrase([defaut, info, impact, freq]) {
+        const joindre = (...x) => x.filter(Boolean).join(' - ');
+        const quand = freq && frequence(freq).replace(/^./, x => x.toUpperCase());
+        return [quand, [joindre(defaut, info), impact].filter(Boolean).join(' = ')].filter(Boolean).join(': ');
+    }
+
+    // Texte tel qu'il est montré. Avec un nom de carte : seulement les lignes qui la concernent ; sans : tout, filtre indiqué
+    function texteAffiche(type, texte, carte) {
         if (type !== 'series') return normaliser(texte);
         const { defauts, libre } = decouper(texte);
-        return [defauts.map(phrase).join('\n'), libre].filter(Boolean).join(PUCE.test(libre) ? '\n' : '\n\n');
+        const lignes = defauts.filter(d => carte === undefined || concerne(d[4], carte))
+            .map(d => `• ${phrase(d)}${carte === undefined && nomsFiltre(d[4]).length ? ` (seulement : ${nomsFiltre(d[4]).join(', ')})` : ''}`);
+        return [lignes.join('\n'), libre].filter(Boolean).join(PUCE.test(libre) ? '\n' : '\n\n');
     }
 
     // Texte réellement à enregistrer
@@ -302,7 +317,7 @@
     }
 
     function poserIcone(hote, type, id, titre, chercherBloc) {
-        const c = lireCache(type, id), editeur = peutEcrire(type), visible = !!c?.texte || editeur;
+        const c = lireCache(type, id), editeur = peutEcrire(type), visible = editeur || (type === 'clients' && !!c?.texte);
         hote.classList.toggle('ccc-cms-hote', visible);
         poser(hote, ':scope > .ccc-cms-icone', JSON.stringify([id, c?.texte, c?.le, editeur]),
             () => visible && bouton(bulleSvg(!!c?.texte), `${c?.texte ? 'plein' : ''} ${editeur ? '' : 'lecture'}`,
@@ -310,10 +325,10 @@
             e => hote.append(e));
     }
 
-    function encadre(type, c, titre, modifier) {
+    function encadre(type, c, titre, modifier, carte) {
         const d = creer('div', { className: `ccc-cms-texte ${type === 'series' ? 'serie' : 'client'}` });
         if (titre) d.append(creer('b', { textContent: titre }));
-        for (const l of texteAffiche(type, c.texte).split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
+        for (const l of texteAffiche(type, c.texte, carte).split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
         if (signature(c)) d.dataset.cccCmsBulle = signature(c);
         if (modifier) d.append(bouton(CRAYON, '', 'Modifier le commentaire CMS', modifier));
         return d;
@@ -343,7 +358,7 @@
         const rangs = () => [...corps.children], champs = rang => [...rang.querySelectorAll('input')];
         function ajouter(valeurs = []) {
             const rang = creer('div', { className: 'ccc-cms-rang' }, ...COLONNES.map(([titre, exemple], i) => {
-                const c = creer('input', { type: 'text', value: valeurs[i] || '', placeholder: `Ex : ${exemple}`, autocomplete: 'off' });
+                const c = creer('input', { type: 'text', value: valeurs[i] || '', placeholder: exemple, autocomplete: 'off' });
                 c.setAttribute('aria-label', titre);
                 return c;
             }), creer('button', { type: 'button', className: 'ccc-cms-retirer', textContent: '×', title: 'Retirer cette ligne', onclick: () => {
@@ -517,9 +532,9 @@
 
     function serieDeLigne(tr) {
         const entetes = [...(tr.closest('table')?.tHead?.rows[0]?.cells || [])].map(texteDe);
-        const cellules = [/^(jeu|game)$/i, /^ext\.?$/i, /^code$/i, /^(langue|language)$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
-        const [jeu, nom, code, langue] = cellules.map(texteDe), id = cleSerie(jeu, nom);
-        return id && { id, jeu, cellule: cellules[1], titre: `${jeu} - ${nom} - ${TITRE_EXTENSION}`, bloc: () => trouverBloc(jeu, nom, code, langue) };
+        const cellules = [/^(jeu|game)$/i, /^ext\.?$/i, /^code$/i, /^(langue|language)$/i, /^(nom|name)$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
+        const [jeu, nom, code, langue, carte] = cellules.map(texteDe), id = cleSerie(jeu, nom);
+        return id && { id, jeu, carte, cellule: cellules[1], titre: `${jeu} - ${nom} - ${TITRE_EXTENSION}`, bloc: () => trouverBloc(jeu, nom, code, langue) };
     }
 
     let notationVue = null;
@@ -535,17 +550,19 @@
         const mot = [...zone.querySelectorAll(':scope > .report-subtitle')].find(e => e.compareDocumentPosition(notation) & Node.DOCUMENT_POSITION_FOLLOWING);
         const c = lireCache('series', s.id), editeur = peutEcrire('series');
         const b = s.bloc(), cb = b && lireCache('series', b.id);
-        poser(zone, ':scope > .ccc-cms-texte.bloc', JSON.stringify([b?.id, b?.titre, cb?.texte, cb?.le]), () => {
-            const e = cb?.texte && encadre('series', cb, b.titre);
-            e?.classList.add('bloc');
+        // Lignes filtrées sur d'autres cartes : masquées ; s'il ne reste rien, pas d'encadré
+        const montre = x => !!x?.texte && !!texteAffiche('series', x.texte, s.carte), serieMontree = montre(c);
+        poser(zone, ':scope > .ccc-cms-texte.bloc', JSON.stringify([b?.id, b?.titre, cb?.texte, cb?.le, s.carte]), () => {
+            const e = montre(cb) && encadre('series', cb, b.titre, null, s.carte);
+            if (e) e.classList.add('bloc');
             return e;
         }, e => (mot || notation).before(e));
-        poser(zone, ':scope > .ccc-cms-texte:not(.bloc)', JSON.stringify([s.id, c?.texte, c?.le, editeur]),
-            () => c?.texte && encadre('series', c, s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre, s.bloc) : null),
+        poser(zone, ':scope > .ccc-cms-texte:not(.bloc)', JSON.stringify([s.id, c?.texte, c?.le, editeur, s.carte]),
+            () => serieMontree && encadre('series', c, s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre, s.bloc) : null, s.carte),
             e => (zone.querySelector(':scope > .ccc-cms-texte.bloc') || mot || notation).before(e));
         if (!mot) return;
-        // Commentaire affiché : son crayon suffit, la bulle "+" disparaît
-        if (c?.texte) { mot.querySelector(':scope > .ccc-cms-icone')?.remove(); mot.classList.remove('ccc-cms-hote'); } else poserIcone(mot, 'series', s.id, s.titre, s.bloc);
+        // Commentaire affiché : son crayon suffit, la bulle disparaît
+        if (serieMontree) { mot.querySelector(':scope > .ccc-cms-icone')?.remove(); mot.classList.remove('ccc-cms-hote'); } else poserIcone(mot, 'series', s.id, s.titre, s.bloc);
     }
 
     // ================ JEUX, EXTENSIONS ET BLOCS ================
