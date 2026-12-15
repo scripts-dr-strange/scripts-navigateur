@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.1
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
+// @version      1.3.2
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
@@ -679,7 +679,20 @@
         return f;
     }
 
-    // ================= LISTE DES COMMANDES =================
+    // ============ LISTES LONGUES : COMMANDES ET CLIENTS ============
+    // Forme de départ de chaque liste ; ensuite, celle du dernier affichage sur ce Mac
+    const LISTES = {
+        '/admin/ecommerce/orders': {
+            memoire: 'gabarit', titres: ['Numéro de commande', 'Date', 'Prénom', 'Nom', 'Total', 'Item', 'Traitement', 'Status', 'Status Livraison', 'Livraison', 'Commentaire CCC', 'Actions'],
+            largeurs: [103, 58, 99, 102, 53, 25, 77, 55, 72, 128, 112, 41], filtres: [0, 2, 3, 6, 7, 8, 9, 10], haut: 90, entete: 62, filtre: 58, ligne: 57, nombre: 50,
+        },
+        '/admin/ecommerce/customers': {
+            memoire: 'gabarit-clients', titres: ['Prénom', 'Nom', 'Addresse email', 'Status', 'Actions'],
+            largeurs: [374, 354, 447, 174, 121], filtres: [0, 1, 2, 3], haut: 104, entete: 39, filtre: 58, ligne: 58, nombre: 50,
+        },
+    };
+    const liste = LISTES[chemin];
+
     async function pageListe() {
         const racine = document.documentElement;
         let squelette;
@@ -719,10 +732,7 @@
 
     // Vue d'attente : mêmes colonnes, largeurs et hauteurs que le dernier affichage sur ce Mac
     function construireSquelette() {
-        const g = GM_getValue('gabarit', null) || {
-            titres: ['Numéro de commande', 'Date', 'Prénom', 'Nom', 'Total', 'Item', 'Traitement', 'Status', 'Status Livraison', 'Livraison', 'Commentaire CCC', 'Actions'],
-            largeurs: [103, 58, 99, 102, 53, 25, 77, 55, 72, 128, 112, 41], filtres: [0, 2, 3, 6, 7, 8, 9, 10], haut: 90, entete: 62, filtre: 58, ligne: 57, nombre: 50,
-        };
+        const g = GM_getValue(liste.memoire, null) || liste;
         const total = g.largeurs.reduce((a, b) => a + b, 0), iCom = g.titres.findIndex(t => /comment/i.test(t));
         const barre = largeur => { const b = creer('span', { className: 'ccc-cms-onde' }); b.style.width = `${largeur}%`; return b; };
         const t = creer('table', { className: 'table table-striped table-bordered data-table no-footer dataTable' },
@@ -746,7 +756,7 @@
         const [e, f] = table.tHead.rows, lignes = [...table.tBodies[0].rows].filter(tr => tr.id);
         if (!e?.offsetWidth || !f || lignes.length < 10) return;
         const hauteurs = lignes.map(tr => tr.offsetHeight).sort((a, b) => a - b);
-        GM_setValue('gabarit', {
+        GM_setValue(liste.memoire, {
             titres: [...e.cells].map(texteDe), largeurs: [...e.cells].map(c => c.offsetWidth),
             filtres: [...f.cells].flatMap((c, i) => c.querySelector('input, select') ? [i] : []),
             haut: Math.round(table.getBoundingClientRect().top - zone.getBoundingClientRect().top),
@@ -963,7 +973,7 @@
     }
 
     GM_registerMenuCommand("Commentaires CMS : configurer l'accès", configurer);
-    if (chemin === '/admin/ecommerce/orders') pageListe().catch(e => console.error('[CCC personnalisation]', e));
+    if (liste) pageListe().catch(e => console.error('[CCC personnalisation]', e));
 
     const pret = () => {
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
