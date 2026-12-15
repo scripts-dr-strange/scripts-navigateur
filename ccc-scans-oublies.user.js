@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Scans oubliés
 // @namespace    https://www.cccgrading.com/
-// @version      1.0.1
+// @version      1.1.0
 // @description  Scans en attente : couleurs (oublié, urgent, déjà expédié, pas soudé), date de fin et mode de traitement, bouton d'analyse qui écrit "Scan oublié" dans le commentaire CCC. Historique des imports : anomalies affichées sur la ligne et surlignées dans les logs.
 // @match        https://www.cccgrading.com/*/admin/card-order-items/scans*
 // @match        https://www.cccgrading.com/*/admin/card-scan-imports*
@@ -92,6 +92,17 @@
         return [...n].map(([nom, k]) => k > 1 ? `${nom} (x${k})` : nom).join(', ');
     }
 
+    const MOIS = ['Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'];
+
+    // "Aujourd'hui à 16h12", "Hier à 12h10", "12 Déc. à 15h10" ; sans l'heure si avecHeure est faux
+    function dateCourte(d, maintenant, avecHeure) {
+        const minuit = x => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+        const ecart = (minuit(d) - minuit(maintenant)) / 864e5;
+        const jour = { '-2': 'Avant-hier', '-1': 'Hier', 0: "Aujourd'hui", 1: 'Demain', 2: 'Après-demain' }[ecart]
+            || `${d.getDate()} ${MOIS[d.getMonth()]}${d.getFullYear() === maintenant.getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+        return avecHeure ? `${jour} à ${deux(d.getHours())}h${deux(d.getMinutes())}` : jour;
+    }
+
     // Mention ajoutée au commentaire quand la commande est déjà avancée
     function mentionCommande(c) {
         if (c.expediee || c.terminee) return 'DÉJÀ EXPÉDIÉ';
@@ -100,14 +111,18 @@
         return '';
     }
 
-    function construireBloc(cartes, mention) {
+    // doute : carte jamais vue à la soudure, le scan est peut-être oublié
+    function construireBloc(cartes, mention, doute) {
         const c = [...cartes].sort((a, b) => a.position - b.position), s = c.length > 1 ? 's' : '';
-        return `| Scan${s} oublié${s} ${formaterPositions(c.map(x => x.position))} - ${formaterNoms(c.map(x => x.nom))}`
-            + `${mention ? ` - ${mention}` : ''} !!! |`;
+        return `| Scan${s} oublié${s} n°${formaterPositions(c.map(x => x.position))} - ${formaterNoms(c.map(x => x.nom))}`
+            + `${mention ? ` - ${mention}` : ''} ${doute ? '??? Vérifier' : '!!!'} |`;
     }
 
     const BLOC = /\|\s*Scans? oubliés? [^|]*\|/gi;
     const normaliser = t => String(t || '').replace(/\r\n?/g, '\n').trim();
+
+    // Les blocs écrits avant l'ajout de "n°" sont considérés comme à jour
+    const memeCommentaire = (a, b) => normaliser(a).replace(/n°/g, '') === normaliser(b).replace(/n°/g, '');
 
     // Remplace l'ancien bloc du script et les lignes "Scan oublié..." écrites à la main ; garde tout le reste
     function fusionnerCommentaire(existant, bloc) {
@@ -123,7 +138,7 @@
     function passerEnOk(existant) {
         const avant = normaliser(existant);
         const apres = avant.replace(BLOC, b => b.replace(
-            /(?: - (?:DÉJÀ EXPÉDIÉ|ÉTIQUETTE D'ENVOI DÉJÀ FAITE|CLIENT DÉJÀ CONTACTÉ))?\s*!!!\s*\|$/, ' - OK |'));
+            /(?: - (?:DÉJÀ EXPÉDIÉ|ÉTIQUETTE D'ENVOI DÉJÀ FAITE|CLIENT DÉJÀ CONTACTÉ))?\s*(?:!!!|\?\?\? Vérifier)\s*\|$/, ' - OK |'));
         return apres === avant ? null : apres;
     }
 
@@ -183,7 +198,8 @@
         return imports.some(i => i.termine && i.cree - t >= MARGE_IMPORT_MIN * 60000 && i.jours.length && i.jours.at(-1) >= jourDe(t));
     }
 
-    // etat : 'noir' | 'rouge' | 'rose' | 'bleu' | 'attente' (soudée, import pas encore fait) | 'inconnu'
+    // etat : 'noir' | 'rouge' | 'rose' | 'bleu' | 'jour' (gradée aujourd'hui, pas soudée) | 'attente' (soudée, import pas encore fait) | 'inconnu'
+    // doute : pas dans la feuille Soudure depuis trop longtemps, oubli probable à vérifier
     function classer(carte, commande, soudures, imports, maintenant) {
         const alertes = [];
         if (!commande) return { etat: 'inconnu', alertes: ['Page de la commande illisible'] };
@@ -191,6 +207,7 @@
         if (!carte.certifiee) return { etat: 'inconnu', alertes: ['Date de certification illisible'] };
         // Une soudure antérieure à la certification concerne un autre passage : elle ne compte pas
         const soudee = (soudures || []).map(s => new Date(s)).filter(s => s >= carte.certifiee).sort((a, b) => a - b)[0];
+        const urgent = commande.fin && jourDe(commande.fin) <= jourDe(maintenant);
         const finie = commande.expediee || commande.terminee;
         const passage = soudee || (finie ? carte.certifiee : null);
         if (passage) {
@@ -199,13 +216,16 @@
             if (finie) { alertes.unshift(commande.expediee ? 'Commande déjà expédiée' : 'Commande déjà terminée'); return { etat: 'noir', alertes, soudee }; }
             if (commande.suivi) alertes.push("Étiquette d'envoi déjà faite : récupérer la commande avant son départ");
             if (commande.contacte) alertes.push('Client déjà contacté');
-            const urgent = commande.fin && jourDe(commande.fin) <= jourDe(maintenant);
             return { etat: urgent ? 'rouge' : 'rose', alertes, soudee };
         }
-        const jours = joursOuvresComplets(carte.certifiee, maintenant);
-        if (jours >= 1) alertes.push(`Gradée le ${carte.certifiee.toLocaleDateString('fr-FR')} et toujours pas dans la feuille Soudure : vérifier à la main`);
+        if (joursOuvresComplets(carte.certifiee, maintenant) >= 1) {
+            alertes.push(`Gradée le ${carte.certifiee.toLocaleDateString('fr-FR')} et toujours pas dans la feuille Soudure : vérifier si le scan a été oublié`);
+            if (commande.suivi) alertes.push("Étiquette d'envoi déjà faite : récupérer la commande avant son départ");
+            if (commande.contacte) alertes.push('Client déjà contacté');
+            return { etat: urgent ? 'rouge' : 'rose', alertes, doute: true };
+        }
         if (commande.fin && jourDe(commande.fin) < jourDe(maintenant)) alertes.push('Date de fin de traitement dépassée');
-        return { etat: 'bleu', alertes };
+        return { etat: jourDe(carte.certifiee) < jourDe(maintenant) ? 'bleu' : 'jour', alertes };
     }
     // ================= FIN LOGIQUE (testée) =================
 
@@ -254,6 +274,14 @@
         .ccc-so-noir > td { background: #1c1c1c !important; color: #fff !important; }
         .ccc-so-rouge > td:not(:last-child) > a, .ccc-so-noir > td:not(:last-child) > a { color: #fff !important; }
         .ccc-so-alerte { cursor: help; margin-right: 5px; font-size: 15px; }
+        .ccc-so-table > thead { position: sticky; top: 0; z-index: 20; }
+        .ccc-so-table > thead th { background: #ededed !important; }
+        .ccc-so-table > thead > tr:last-child > th { box-shadow: 0 2px 3px #0003; }
+        .ccc-so-table > tbody td.ccc-so-court { white-space: nowrap; }
+        [data-ccc-bulle] { cursor: help; }
+        .ccc-so-op { display: inline-block; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
+        .ccc-so-com { margin-left: 7px; font-size: 16px; vertical-align: middle; }
+        .ccc-so-bulle { position: fixed; z-index: 99998; max-width: 420px; padding: 8px 11px; border-radius: 5px; background: #222; color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 3px 12px #0005; }
         .ccc-so-barre { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
         .ccc-so-legende { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
         .ccc-so-legende i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; }
@@ -272,6 +300,24 @@
         .ccc-so-pop input { width: 100%; margin: 4px 0 12px; padding: 7px; border: 1px solid #999; }
     `);
     function ajouterStyle(css) { document.head.append(creer('style', { textContent: css })); }
+
+    // Infobulle immédiate (celle du navigateur met une seconde à apparaître)
+    function activerBulles() {
+        let bulle;
+        const fermer = () => { bulle?.remove(); bulle = null; };
+        document.addEventListener('mouseover', e => {
+            fermer();
+            const cible = e.target.closest?.('[data-ccc-bulle]');
+            if (!cible) return;
+            bulle = creer('div', { className: 'ccc-so-bulle', textContent: cible.dataset.cccBulle });
+            document.body.append(bulle);
+            const c = cible.getBoundingClientRect(), b = bulle.getBoundingClientRect();
+            bulle.style.left = `${Math.max(6, Math.min(c.left, innerWidth - b.width - 6))}px`;
+            bulle.style.top = `${c.bottom + b.height + 8 < innerHeight ? c.bottom + 6 : Math.max(6, c.top - b.height - 6)}px`;
+        });
+        document.addEventListener('scroll', fermer, { capture: true, passive: true });
+    }
+    const avecBulle = (e, texte) => { e.dataset.cccBulle = texte; return e; };
 
     // ---- Imports ----
     // Les logs d'un import terminé ne changent plus : ils ne sont lus qu'une fois par Mac
@@ -358,14 +404,14 @@
         const d = await lirePage(urlCommande(numero));
         const commande = avecDate(extraireCommande(d)), avant = commande.commentaire;
         const apres = transformer(avant, commande);
-        if (apres === null || normaliser(apres) === avant) return { ecrit: false };
+        if (apres === null || normaliser(apres) === avant) return { ecrit: false, commentaire: avant };
         const form = d.querySelector('[name="order[commentCCC]"]').form;
         const corps = new URLSearchParams();
         for (const e of form.elements) if (e.name) corps.set(e.name, e.name === 'order[commentCCC]' ? apres : e.value);
         await lirePage(form.getAttribute('action') || urlCommande(numero), { method: 'POST', body: corps });
         const verif = extraireCommande(await lirePage(urlCommande(numero)));
         if (verif.commentaire !== normaliser(apres)) throw new Error('commentaire non enregistré par le CMS');
-        return { ecrit: true };
+        return { ecrit: true, commentaire: verif.commentaire };
     }
 
     // ---- Horaires de soudure (Apps Script) ----
@@ -452,11 +498,20 @@
 
     // ================= PAGE "SCANS EN ATTENTE" =================
     function pageScans(table) {
-        const LEGENDE = { rose: ['#ffc9e3', 'Scan oublié'], rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'], noir: ['#1c1c1c', 'Oublié, déjà expédiée ou terminée'], bleu: ['#cfe6ff', 'Pas encore soudée'] };
+        const LEGENDE = {
+            rose: ['#ffc9e3', 'Scan oublié'],
+            rouge: ['#ff5a5a', 'Oublié, fin de traitement atteinte'],
+            noir: ['#1c1c1c', 'Oublié et déjà expédiée'],
+            bleu: ['#cfe6ff', 'Gradée la veille ou +. Pas encore soudée.'],
+            blanc: ['#fff', "Soudée aujourd'hui. Import pas encore effectué (ou gradée aujourd'hui)"],
+        };
+        table.classList.add('ccc-so-table');
+        activerBulles();
         const info = creer('span', { className: 'ccc-so-info' });
         const bouton = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Analyser les scans oubliés', onclick: analyser });
+        const rappel = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Réafficher le dernier message', hidden: !GM_getValue('dernier', null), onclick: () => afficherResume(GM_getValue('dernier', null)) });
         const reglage = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Configurer', hidden: true, onclick: () => configurer(actualiser) });
-        (table.closest('.dataTables_wrapper') || table).before(creer('div', { className: 'ccc-so-barre' }, bouton,
+        (table.closest('.dataTables_wrapper') || table).before(creer('div', { className: 'ccc-so-barre' }, bouton, rappel,
             ...Object.values(LEGENDE).map(([c, t]) => { const i = creer('i'); i.style.background = c; return creer('span', { className: 'ccc-so-legende' }, i, t); }),
             creer('span', { className: 'ccc-so-legende', textContent: '⚠️ À vérifier (survoler)' }), info, reglage));
         GM_registerMenuCommand('Configurer la feuille Soudure', () => configurer(actualiser));
@@ -470,7 +525,7 @@
             const c = { commande: col(/^(commande|order)/i), cert: col(/certif\.|^cert/i), le: col(/certifi. le|certified at|certified on/i), nom: col(/^(nom|name)$/i) };
             if (Object.values(c).some(i => i < 0)) throw new Error('Colonnes de la page non reconnues.');
             return [...table.tBodies[0].rows].filter(tr => tr.id).map(tr => {
-                const x = [...tr.cells].filter(td => !td.classList.contains('ccc-so-col')).map(texteDe);
+                const x = [...tr.cells].filter(td => !td.classList.contains('ccc-so-col')).map(td => td.dataset.cccBrut ?? texteDe(td));
                 return { tr, commande: x[c.commande].replace(/\D/g, ''), cert: x[c.cert].replace(/\D/g, ''), certifiee: lireDateFr(x[c.le]), nom: x[c.nom] };
             });
         }
@@ -494,16 +549,48 @@
             });
         }
 
-        function ajouterColonnes(lignes, commandes) {
+        const celluleDate = (d, heure) => creer('td', { className: 'ccc-so-col ccc-so-court' }, d ? spanDate(d, heure) : '');
+        const spanDate = (d, heure) => avecBulle(creer('span', { textContent: dateCourte(d, new Date(), heure) }),
+            d.toLocaleString('fr-FR', { dateStyle: 'full', ...(heure && { timeStyle: 'medium' }) }));
+
+        // Noms et couleurs viennent de la feuille (rien dans ce fichier public) ; inconnu : on affiche l'identifiant
+        function pastille(operateur, operateurs) {
+            const o = operateurs?.[operateur.toLowerCase()], e = creer('span', { className: 'ccc-so-op', textContent: o?.nom || operateur });
+            if (o?.fond) Object.assign(e.style, { background: o.fond, color: o.texte });
+            return avecBulle(e, operateur);
+        }
+
+        // Remplace l'affichage d'une cellule du CMS en gardant sa valeur d'origine pour les relectures
+        function habiller(td, contenu) {
+            td.dataset.cccBrut ??= texteDe(td);
+            td.classList.add('ccc-so-court');
+            td.replaceChildren(contenu);
+        }
+
+        function ajouterColonnes(lignes, commandes, operateurs) {
+            const titres = [...table.tHead.rows[0].cells].filter(c => !c.classList.contains('ccc-so-col')).map(texteDe);
+            const iLe = titres.findIndex(t => /certifi. le|certified at|certified on/i.test(t));
+            const iPar = titres.findIndex(t => /certifi. par|certified by/i.test(t));
+            if (iPar < 0) throw new Error('Colonnes de la page non reconnues.');
             for (const [k, tr] of [...table.tHead.rows].entries()) {
                 if (tr.querySelector('.ccc-so-col')) continue;
-                tr.cells[0].after(...['Fin trait.', 'Traitement'].map(t => creer('th', { className: 'ccc-so-col', textContent: k ? '' : t })));
+                const titre = t => creer('th', { className: 'ccc-so-col', textContent: k ? '' : t }), x = [...tr.cells];
+                x[0].after(titre('Fin trait.'), titre('Traitement'));
+                x[iPar].after(titre('Soudée le'), titre('Soudée par'));
             }
             for (const l of lignes) {
                 l.tr.querySelectorAll('.ccc-so-col').forEach(e => e.remove());
-                const c = commandes[l.commande];
-                l.tr.cells[0].after(creer('td', { className: 'ccc-so-col', textContent: c?.fin ? c.fin.toLocaleDateString('fr-FR') : '' }),
-                    creer('td', { className: 'ccc-so-col' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : ''));
+                const c = commandes[l.commande], x = [...l.tr.cells];
+                const mode = creer('td', { className: 'ccc-so-col ccc-so-court' }, c?.mode ? creer('span', { className: c.mode.classe, textContent: c.mode.nom }) : '');
+                if (c?.commentaire) mode.append(avecBulle(creer('span', { className: 'ccc-so-com', textContent: '💬' }), c.commentaire));
+                x[0].after(celluleDate(c?.fin, false), mode);
+                x[iPar].after(celluleDate(l.soudee, true), creer('td', { className: 'ccc-so-col ccc-so-court' }, l.soudeePar ? pastille(l.soudeePar, operateurs) : ''));
+                if (l.certifiee) habiller(x[iLe], spanDate(l.certifiee, true));
+                const compte = (x[iPar].dataset.cccBrut ?? texteDe(x[iPar])).split('@');
+                if (compte[0]) {
+                    const p = pastille(compte[0], operateurs);
+                    habiller(x[iPar], avecBulle(p, compte.join('@')));
+                }
             }
         }
 
@@ -512,7 +599,7 @@
                 l.tr.classList.remove(...Object.keys(LEGENDE).map(e => `ccc-so-${e}`));
                 l.tr.querySelector('.ccc-so-alerte')?.remove();
                 if (LEGENDE[l.etat]) l.tr.classList.add(`ccc-so-${l.etat}`);
-                if (l.alertes.length) l.tr.cells[0].prepend(creer('span', { className: 'ccc-so-alerte', textContent: '⚠️', title: l.alertes.join('\n') }));
+                if (l.alertes.length) l.tr.cells[0].prepend(avecBulle(creer('span', { className: 'ccc-so-alerte', textContent: '⚠️' }), l.alertes.join('\n')));
             }
         }
 
@@ -526,10 +613,15 @@
             const s = await soudures;
             if (s.e) throw s.e;
             const maintenant = new Date();
-            for (const l of lignes) Object.assign(l, classer(l, commandes[l.commande], s.v.soudures[l.commande], imports, maintenant));
+            for (const l of lignes) {
+                const passages = s.v.soudures[l.commande] || [];
+                Object.assign(l, classer(l, commandes[l.commande], passages, imports, maintenant));
+                if (l.soudee) l.soudeePar = s.v.par?.[l.commande]?.[passages.findIndex(x => +new Date(x) === +l.soudee)];
+            }
+            ajouterColonnes(lignes, commandes, s.v.operateurs);
             colorer(lignes);
             suivre(lignes, commandes);
-            return { lignes, commandes, imports, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
+            return { lignes, commandes, imports, operateurs: s.v.operateurs, derniere: s.v.derniere ? new Date(s.v.derniere) : null };
         }
 
         async function listerImports() {
@@ -542,7 +634,7 @@
         function suivre(lignes, commandes) {
             const suivi = GM_getValue('suivi', {});
             for (const l of lignes) {
-                if (!estOubli(l) || !/\|\s*Scans? oubliés? [^|]*!!!\s*\|/i.test(commandes[l.commande]?.commentaire || '')) continue;
+                if (!estOubli(l) || !/\|\s*Scans? oubliés? [^|]*(?:!!!|\?\?\? Vérifier)\s*\|/i.test(commandes[l.commande]?.commentaire || '')) continue;
                 const s = suivi[l.commande] ||= { certs: [], le: Date.now() };
                 if (!s.certs.includes(l.cert)) s.certs.push(l.cert);
             }
@@ -575,7 +667,7 @@
                 await toutAfficher(false);
                 const { lignes } = await charger(false);
                 const n = e => lignes.filter(l => e.includes(l.etat)).length;
-                dire(`${lignes.length} cartes : ${n(['rose', 'rouge', 'noir'])} oubliées, ${n(['bleu'])} pas soudées, ${n(['attente'])} en attente d'import`);
+                dire(`${lignes.length} cartes : ${n(['rose', 'rouge', 'noir'])} oubliées, ${n(['bleu', 'jour'])} pas soudées, ${n(['attente'])} en attente d'import`);
                 reglage.hidden = true;
             } catch (e) {
                 dire(e.message, true);
@@ -601,14 +693,18 @@
                     dire(`Commentaires : ${++k} / ${parCommande.size}`);
                     let ancien = [];
                     try {
-                        const { ecrit } = await ecrireCommentaire(n, (avant, commande) => {
-                            const c = cartes.map(l => ({ nom: l.nom, position: commande.positions[l.cert] }));
+                        const { ecrit, commentaire } = await ecrireCommentaire(n, (avant, commande) => {
+                            const c = cartes.map(l => ({ nom: l.nom, position: commande.positions[l.cert], doute: !!l.doute }));
                             if (c.some(x => !x.position)) throw new Error('carte introuvable dans la commande');
-                            const f = fusionnerCommentaire(avant, construireBloc(c, mentionCommande(commande)));
+                            // Oublis certains et oublis à vérifier sur deux blocs séparés
+                            const blocs = [false, true].map(d => c.filter(x => x.doute === d)).filter(g => g.length)
+                                .map(g => construireBloc(g, mentionCommande(commande), g[0].doute));
+                            const f = fusionnerCommentaire(avant, blocs.join('\n'));
+                            if (memeCommentaire(avant, f.texte)) return null;
                             ancien = f.remplace;
-                            r.commandes[n] = { ...commande, commentaire: f.texte };
                             return f.texte;
                         });
+                        r.commandes[n].commentaire = commentaire;
                         if (ecrit) nouveaux.add(n);
                         if (ecrit && ancien.length) remplaces.push(`${n} : ${ancien.join(' / ')}`);
                     } catch (e) { echecs.push(`${n} : ${e.message}`); }
@@ -616,6 +712,8 @@
                 suivre(r.lignes, r.commandes);
                 const clos = await cloturer(r.lignes, r.imports, echecs);
                 GM_setValue('commandes', {});
+                ajouterColonnes(r.lignes, r.commandes, r.operateurs);
+                colorer(r.lignes);
                 resumer(r, parCommande, { nouveaux, remplaces, echecs, clos });
                 dire(`Analyse terminée à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`);
             } catch (e) {
@@ -631,20 +729,21 @@
 
         function resumer(r, parCommande, { nouveaux, remplaces, echecs, clos }) {
             const sections = [], ajouter = (titre, l) => { if (l.length) sections.push(`${titre}\n${l.map(x => `  • ${x}`).join('\n')}`); };
-            const decrire = filtre => [...parCommande].filter(([n, c]) => filtre(c[0], r.commandes[n])).map(([n, c]) => {
+            const decrire = filtre => [...parCommande].map(([n, c]) => [n, c.filter(l => filtre(l, r.commandes[n]))]).filter(([, c]) => c.length).map(([n, c]) => {
                 const rang = l => r.commandes[n].positions[l.cert];
                 c.sort((x, y) => rang(x) - rang(y));
                 const pos = c.map(rang).filter(Boolean);
-                return `${n} : ${pos.length ? `${formaterPositions(pos)} - ` : ''}${formaterNoms(c.map(l => l.nom))}${nouveaux.has(n) ? ' (commentaire ajouté)' : ''}`;
+                return `${n} : ${pos.length ? `n°${formaterPositions(pos)} - ` : ''}${formaterNoms(c.map(l => l.nom))}${nouveaux.has(n) ? ' (commentaire ajouté)' : ''}`;
             });
             const avancee = c => c.suivi || c.contacte;
             ajouter('⚫ DÉJÀ EXPÉDIÉES OU TERMINÉES', decrire(l => l.etat === 'noir'));
             ajouter('⚠️ À RÉCUPÉRER VITE (étiquette faite ou client contacté)', decrire((l, c) => l.etat !== 'noir' && avancee(c)));
-            ajouter("🔴 À FAIRE AUJOURD'HUI (fin de traitement atteinte)", decrire((l, c) => l.etat === 'rouge' && !avancee(c)));
-            ajouter('🌸 SCANS OUBLIÉS', decrire((l, c) => l.etat === 'rose' && !avancee(c)));
+            ajouter("🔴 À FAIRE AUJOURD'HUI (fin de traitement atteinte)", decrire((l, c) => l.etat === 'rouge' && !avancee(c) && !l.doute));
+            ajouter('📝 SCANS OUBLIÉS', decrire((l, c) => l.etat === 'rose' && !avancee(c) && !l.doute));
+            ajouter('⚠️ À VÉRIFIER (gradées depuis plus d\'un jour ouvré, jamais vues à la soudure)', decrire((l, c) => l.doute && !avancee(c)));
             const verif = new Map();
             for (const l of r.lignes) if (!estOubli(l) && l.alertes.length) verif.set(l.commande, `${l.commande} : ${l.alertes.join(' / ')}`);
-            ajouter('⚠️ À VÉRIFIER À LA MAIN', [...verif.values()]);
+            ajouter('⚠️ AUTRES POINTS À VÉRIFIER', [...verif.values()]);
             ajouter('📥 ANOMALIES DES DERNIERS IMPORTS', r.imports.slice(0, NB_IMPORTS_RESUME).filter(i => i.ouvert)
                 .map(i => `${i.cree.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} : ${i.anomalies.join(' / ')}`));
             const dernierImport = r.imports.find(i => i.termine);
@@ -652,11 +751,18 @@
             ajouter('✅ SCANS RETROUVÉS (commentaire passé en OK)', clos);
             ajouter('✏️ ANCIENS COMMENTAIRES REMPLACÉS', remplaces);
             ajouter('❌ COMMENTAIRES NON ÉCRITS (à faire à la main)', echecs);
-            const texte = sections.join('\n\n') || 'Aucun scan oublié, aucune anomalie.';
-            GM_setClipboard(texte, 'text');
+            const dernier = { texte: sections.join('\n\n') || 'Aucun scan oublié, aucune anomalie.', le: Date.now() };
+            GM_setValue('dernier', dernier);
+            rappel.hidden = false;
+            afficherResume(dernier);
+        }
+
+        function afficherResume(message) {
+            if (!message) return;
+            GM_setClipboard(message.texte, 'text');
             // Numéros de commande cliquables
-            const corps = texte.split(/(\b\d{6}\b(?= :))/).map(m => /^\d{6}$/.test(m) ? creer('a', { href: urlCommande(m), target: '_blank', textContent: m }) : m);
-            ouvrirPop('Scans oubliés', corps, fermer => [creer('span', { className: 'ccc-so-info', textContent: 'Copié dans le presse-papiers.' }),
+            const corps = message.texte.split(/(\b\d{6}\b(?= :))/).map(m => /^\d{6}$/.test(m) ? creer('a', { href: urlCommande(m), target: '_blank', textContent: m }) : m);
+            ouvrirPop(`Scans oubliés - analyse : ${dateCourte(new Date(message.le), new Date(), true)}`, corps, fermer => [creer('span', { className: 'ccc-so-info', textContent: 'Copié dans le presse-papiers.' }),
                 creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Fermer', onclick: fermer })]);
         }
 
