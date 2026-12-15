@@ -343,12 +343,12 @@
         @keyframes ccc-so-onde { from { background-position: 150% 0; } to { background-position: -150% 0; } }
         @media (prefers-reduced-motion: reduce) { .ccc-so-squelette i { animation: none; } }
         .ccc-so-info.erreur { color: #c00; font-weight: 600; }
-        .ccc-so-anomalies { float: right; max-width: 60%; text-align: right; color: #d00000; font-weight: 600; }
+        .ccc-so-anomalies { float: right; width: 310px; max-width: 50%; text-align: left; color: #d00000; font-weight: 600; }
         .ccc-so-anomalie.reglee { color: #8a6d00; font-weight: 400; }
         .ccc-so-anomalie a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
         .ccc-so-anomalie a:hover { color: #2b3c55; }
         .ccc-so-carte { display: inline-block; margin-right: 10px; white-space: nowrap; font-weight: 400; }
-        .ccc-so-cde > i { display: inline-block; width: 112px; height: 10px; border-radius: 5px; vertical-align: middle; background: linear-gradient(90deg, #dfe3e8 25%, #f1f3f6 50%, #dfe3e8 75%) 0 0 / 300% 100%; animation: ccc-so-onde 1.4s linear infinite; }
+        .ccc-so-cde > i { display: inline-block; width: 122px; height: 10px; border-radius: 5px; vertical-align: middle; background: linear-gradient(90deg, #dfe3e8 25%, #f1f3f6 50%, #dfe3e8 75%) 0 0 / 300% 100%; animation: ccc-so-onde 1.4s linear infinite; }
         .ccc-so-plus { border: 0; padding: 0; background: none; color: inherit; font-weight: 400; text-decoration: underline; white-space: nowrap; }
         .ccc-so-panneau .ccc-so-anomalie { margin: 0 0 3px; font-size: 13px; line-height: 1.5; }
         .ccc-so-logs { max-height: 420px; overflow: auto; margin: 0; padding: 8px; background: #fff; border: 1px solid #999; font: 12px/1.5 Menlo, monospace; white-space: pre-wrap; }
