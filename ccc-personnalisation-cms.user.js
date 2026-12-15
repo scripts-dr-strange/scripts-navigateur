@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.4.0
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
+// @version      1.5.0
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
@@ -32,6 +32,8 @@
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
     const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
+    const RETARDS_VALABLES_MS = 60 * 60000;   // commandes en retard : nouvelle vérification au-delà de ce délai
+    const LECTURES_PARALLELES = 6;      // commandes lues en même temps
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
 
     const RACINE = location.pathname.match(/^\/[a-z]{2}(?=\/admin)/)?.[0] || '/fr';
@@ -121,6 +123,19 @@
         .ccc-cms-info.erreur { color: #d00000; font-weight: 600; }
         .ccc-cms-info.ok { color: #1d7a33; }
         .ccc-cms-aide { margin: 0 0 8px; font-size: 13px; opacity: .75; }
+
+        .ccc-cms-retards { box-sizing: border-box; margin: 0 0 22px; padding: 14px 20px; border-radius: ${ARRONDI_BLOC}; background: #fff; color: #222; }
+        .ccc-cms-retards > div:first-child { display: flex; align-items: center; gap: 14px; min-height: 36px; }
+        .ccc-cms-retards b { font-size: 16px; }
+        .ccc-cms-retards .etat { margin-left: auto; }
+        .ccc-cms-retards .cadre { max-height: 330px; margin-top: 10px; overflow: auto; }
+        .ccc-cms-retards table { width: 100%; border-collapse: collapse; }
+        .ccc-cms-retards th { position: sticky; top: 0; z-index: 1; padding: 6px 10px; background: #fff; font-size: 13px; text-align: left; white-space: nowrap; }
+        .ccc-cms-retards td { padding: 7px 10px; border-top: 1px solid #eee; white-space: nowrap; }
+        .ccc-cms-retards td:last-child { width: 30%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .ccc-cms-retards td span[class*="label-"] { display: inline-block; width: auto; }
+        .ccc-cms-retards .fin { padding: 4px 10px; border-radius: 8px; background: #ff5a5a; color: #fff; }
+        .ccc-cms-retards .vide { font-style: italic; opacity: .6; }
 
         .ccc-cms-voile { position: fixed; inset: 0; background: #0007; z-index: 99990; display: flex; align-items: center; justify-content: center; }
         .ccc-cms-pop { box-sizing: border-box; background: #fff; color: #222; width: min(640px, 92vw); max-height: 90vh; overflow: auto; border-radius: ${ARRONDI_BLOC}; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
@@ -566,8 +581,8 @@
     }
 
     // ================ JEUX, EXTENSIONS ET BLOCS ================
-    async function lirePage(adresse) {
-        const r = await fetch(`${RACINE}${adresse}`, { credentials: 'same-origin' });
+    async function lirePage(adresse, racine = RACINE) {
+        const r = await fetch(`${racine}${adresse}`, { credentials: 'same-origin' });
         if (!r.ok || /\/login/.test(r.url)) throw new Error(`page ${adresse} illisible`);
         return new DOMParser().parseFromString(await r.text(), 'text/html');
     }
@@ -721,6 +736,7 @@
             if (!zone) return;
             squelette = construireSquelette();
             zone.before(squelette);
+            if (chemin === '/admin/ecommerce/orders') isoler(() => poserRetards(squelette));
             // Prête quand les lignes ET les listes de filtres du CMS sont en place
             const table = await attendre(() => {
                 const t = zone.querySelector('.dataTables_wrapper table');
@@ -729,11 +745,138 @@
             if (!table) return;
             devoiler();
             memoriser(zone, table);
+            // Après la liste, pour ne pas la ralentir
+            if (retards) verifierRetards();
             // Filtre, tri, page suivante : les lignes sont redemandées au CMS, barres animées à leur place
             let secours;
             const finir = () => { clearTimeout(secours); table.classList.remove('ccc-cms-relit'); };
             unsafeWindow.jQuery(table).on('preXhr.dt', () => { table.classList.add('ccc-cms-relit'); clearTimeout(secours); secours = setTimeout(finir, ATTENTE_MAX_MS); }).on('draw.dt error.dt', finir);
         } finally { devoiler(); }
+    }
+
+    // ================= COMMANDES EN RETARD =================
+    // Commandes "Traitement" et "Traitement 2" dont la date de fin de traitement est passée.
+    // La date n'est que dans la page de chaque commande : elle est lue une fois puis gardée sur le Mac.
+    // En Traitement 2, elle est modifiable : relue à chaque vérification.
+    let retards = null;
+    const jourLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const joursEntre = (a, b) => Math.round((new Date(`${b}T12:00`) - new Date(`${a}T12:00`)) / 864e5);
+
+    function lireFin(page) {
+        const champ = page.querySelector('[name="order[reprocessingEstimatedEndDate]"]');
+        if (champ) return champ.getAttribute('value') || null;
+        const m = [...page.querySelectorAll('fieldset')].map(texteDe).join(' ').match(/Fin de traitement[^\d]{0,30}(\d{2})\/(\d{2})\/(\d{4})/i);
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+    }
+
+    async function listerEnTraitement() {
+        // "processing" renvoie aussi "reprocessing" (Traitement 2)
+        const r = await fetch('/fr/admin/ecommerce/orders', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: new URLSearchParams({ _dt: 'OrderDatatable', draw: 1, start: 0, length: 5000, 'columns[7][search][value]': 'processing' }) });
+        let j;
+        try { j = await r.json(); } catch { throw new Error('liste des commandes illisible (session expirée ?)'); }
+        if (!Array.isArray(j.data)) throw new Error('liste des commandes illisible');
+        const lire = h => { const e = new DOMParser().parseFromString(h || '', 'text/html').body; return { texte: texteDe(e), classe: e.querySelector('span')?.className || '' }; };
+        return j.data.map(d => ({ numero: lire(String(d.number)).texte, client: lire(`${d.firstName || ''} ${d.lastName || ''}`).texte, mode: lire(d.processingType), statut: lire(d.state), commentaire: lire(d.commentCcc).texte }))
+            .filter(c => /label-(re)?processing(?![\w-])/.test(c.statut.classe));
+    }
+
+    async function verifierRetards(force) {
+        const enregistre = GM_getValue('retards', null);
+        if (retards.enCours || (!force && enregistre && Date.now() - enregistre.le < RETARDS_VALABLES_MS && enregistre.jour === jourLocal(new Date()))) return;
+        // Un seul onglet travaille à la fois
+        if (Date.now() - GM_getValue('retardsVerrou', 0) < 20000) { retards.message = 'Vérification en cours dans un autre onglet...'; rendreRetards(); return; }
+        const verrouiller = () => { if (Date.now() - retards.verrou > 5000) GM_setValue('retardsVerrou', retards.verrou = Date.now()); };
+        Object.assign(retards, { enCours: true, verrou: 0, erreur: '', message: 'Vérification...' });
+        verrouiller();
+        const battement = setInterval(verrouiller, 5000);
+        rendreRetards();
+        try {
+            const commandes = await listerEnTraitement(), aujourdhui = jourLocal(new Date());
+            const connues = GM_getValue('finsTraitement', {}), fins = {}, lues = {};
+            const enTraitement2 = c => /reprocessing/.test(c.statut.classe);
+            const depassee = c => fins[c.numero] && fins[c.numero].fin < aujourdhui;
+            for (const c of commandes) {
+                const k = connues[c.numero];
+                if (k && !enTraitement2(c) && k.mode === c.mode.texte) fins[c.numero] = k;
+            }
+            let illisibles = 0;
+            const lireToutes = async (file, annoncer) => {
+                const total = file.length;
+                let faites = 0;
+                file = [...file];
+                await Promise.all(Array.from({ length: LECTURES_PARALLELES }, async () => {
+                    while (file.length) {
+                        const c = file.shift();
+                        try {
+                            const page = await lirePage(`/admin/ecommerce/orders/${c.numero}/show`, '/fr'), fin = lireFin(page);
+                            lues[c.numero] = { ...compterCartes(page), fin };
+                            if (fin) fins[c.numero] = { fin, mode: c.mode.texte }; else delete fins[c.numero];
+                        } catch { illisibles++; }
+                        faites++;
+                        if (annoncer && total > 40 && faites % 5 === 0) { retards.message = `Première lecture : ${faites} / ${total} commandes`; rendreRetards(); }
+                        // Page quittée en cours de route : le travail déjà fait est gardé
+                        if (faites % 40 === 0) GM_setValue('finsTraitement', { ...connues, ...fins });
+                    }
+                }));
+            };
+            await lireToutes(commandes.filter(c => !fins[c.numero]), true);
+            // Date et avancement confirmés pour celles qui seront affichées
+            await lireToutes(commandes.filter(c => depassee(c) && !lues[c.numero]), false);
+            GM_setValue('finsTraitement', fins);
+            const lignes = commandes.filter(c => depassee(c) || (lues[c.numero] && !lues[c.numero].fin))
+                .map(c => ({ ...c, fin: fins[c.numero]?.fin || '', total: lues[c.numero]?.total, traitees: lues[c.numero]?.traitees }))
+                .sort((a, b) => (a.fin || '9').localeCompare(b.fin || '9') || a.numero.localeCompare(b.numero));
+            GM_setValue('retards', { le: Date.now(), jour: aujourdhui, lignes, illisibles });
+        } catch (e) {
+            console.warn('[CCC personnalisation]', e);
+            retards.erreur = `Vérification impossible : ${e.message}`;
+        }
+        clearInterval(battement);
+        GM_setValue('retardsVerrou', 0);
+        Object.assign(retards, { enCours: false, message: '' });
+        rendreRetards();
+    }
+
+    function poserRetards(avant) {
+        const titre = creer('b'), etatTexte = creer('span', { className: 'ccc-cms-info etat' }), cadre = creer('div', { className: 'cadre' });
+        const relire = creer('button', { type: 'button', className: 'btn btn-default', textContent: 'Actualiser', onclick: () => verifierRetards(true) });
+        const plier = creer('button', { type: 'button', className: 'btn btn-default', onclick: () => { GM_setValue('retardsPlie', !GM_getValue('retardsPlie', false)); rendreRetards(); } });
+        const bloc = creer('div', { className: 'ccc-cms-retards' }, creer('div', {}, titre, etatTexte, relire, plier), cadre);
+        retards = { titre, etatTexte, cadre, relire, plier, enCours: false, verrou: 0, message: '', erreur: '' };
+        rendreRetards();
+        avant.before(bloc);
+        GM_addValueChangeListener('retards', (_, __, ___, ailleurs) => { if (ailleurs) { retards.message = ''; rendreRetards(); } });
+    }
+
+    function rendreRetards() {
+        const d = GM_getValue('retards', null), plie = GM_getValue('retardsPlie', false), aujourdhui = jourLocal(new Date());
+        const enRetard = d?.lignes.filter(l => l.fin) || [], sansDate = d?.lignes.filter(l => !l.fin) || [];
+        const pl = (n, un, plusieurs) => `${n} ${n > 1 ? plusieurs : un}`;
+        retards.titre.textContent = !d ? 'Commandes en retard'
+            : `${enRetard.length ? `⚠️ ${pl(enRetard.length, 'commande en retard', 'commandes en retard')}` : 'Aucune commande en retard'}${sansDate.length ? ` - ${sansDate.length} sans date de fin` : ''}`;
+        retards.etatTexte.textContent = retards.message || retards.erreur
+            || (d ? `Vérifié ${dateCourte(new Date(d.le), new Date()).replace(/^[AH]/, x => x.toLowerCase())}${d.illisibles ? ` - ${pl(d.illisibles, 'commande illisible', 'commandes illisibles')}` : ''}` : '');
+        retards.etatTexte.classList.toggle('erreur', !retards.message && !!(retards.erreur || d?.illisibles));
+        retards.relire.disabled = retards.enCours;
+        retards.plier.textContent = plie ? 'Afficher' : 'Masquer';
+        retards.plier.style.display = d?.lignes.length ? '' : 'none';
+        retards.cadre.style.display = d?.lignes.length && !plie ? '' : 'none';
+        const etiquette = `${d?.le} ${aujourdhui}`;
+        if (retards.cadre.dataset.etat === etiquette) return;
+        retards.cadre.dataset.etat = etiquette;
+        const badge = x => creer('span', { className: x.classe, textContent: x.texte });
+        retards.cadre.replaceChildren(creer('table', {},
+            creer('thead', {}, creer('tr', {}, ...['Commande', 'Client', 'Traitement', 'Statut', 'Fin de traitement', 'Retard', 'Cartes traitées', 'Commentaire CCC'].map(t => creer('th', { textContent: t })))),
+            creer('tbody', {}, ...[...enRetard, ...sansDate].map(l => {
+                const com = creer('td', { textContent: l.commentaire });
+                if (l.commentaire) com.dataset.cccCmsBulle = l.commentaire;
+                return creer('tr', {}, creer('td', {}, creer('a', { href: `${RACINE}/admin/ecommerce/orders/${l.numero}/show`, target: '_blank', rel: 'noopener', textContent: l.numero })),
+                    creer('td', { textContent: l.client }), creer('td', {}, badge(l.mode)), creer('td', {}, badge(l.statut)),
+                    creer('td', {}, l.fin ? creer('span', { className: 'fin', textContent: l.fin.split('-').reverse().join('/') }) : creer('span', { className: 'vide', textContent: 'Non renseignée' })),
+                    creer('td', { textContent: l.fin ? pl(joursEntre(l.fin, aujourdhui), 'jour', 'jours') : '' }),
+                    creer('td', { textContent: l.total === undefined ? '' : `${l.traitees} / ${l.total}` }), com);
+            }))));
     }
 
     function attendre(chercher) {
@@ -827,16 +970,14 @@
     // Avancement des cartes : 'tout' (toutes traitées), 'partiel', ou null (aucune traitée / pas de carte).
     // Une carte est traitée si elle a un numéro de certification ou si elle est en refus (ligne rouge).
     function avancementCartes() {
-        const lignes = [...document.querySelectorAll('tr')].filter(tr => tr.querySelector('.card-number'));
-        if (!lignes.length) return null;
-        const entetes = [...document.querySelectorAll('table thead th')].map(th => th.textContent);
-        const iCertif = Math.max(1, entetes.findIndex(t => /certif/i.test(t)));
-        const traitees = lignes.filter(tr =>
-            tr.classList.contains('card-rejected') ||
-            (tr.children[iCertif]?.textContent.trim() || '') !== ''
-        ).length;
-        if (traitees === lignes.length) return 'tout';
-        return traitees > 0 ? 'partiel' : null;
+        const { total, traitees } = compterCartes(document);
+        return !total || !traitees ? null : traitees === total ? 'tout' : 'partiel';
+    }
+
+    function compterCartes(page) {
+        const lignes = [...page.querySelectorAll('tr')].filter(tr => tr.querySelector('.card-number'));
+        const iCertif = Math.max(1, [...page.querySelectorAll('table thead th')].findIndex(th => /certif/i.test(th.textContent)));
+        return { total: lignes.length, traitees: lignes.filter(tr => tr.classList.contains('card-rejected') || texteDe(tr.children[iCertif])).length };
     }
 
     // Petite pastille en haut à droite de l'icône (rayon 9 sur 64)
@@ -994,6 +1135,7 @@
 
     const pret = () => {
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
+        if (liste) activerBulles();
         if (!estCommande && !jeuId) return;
         if (estCommande) isoler(colorerOnglet);
         activerBulles();
