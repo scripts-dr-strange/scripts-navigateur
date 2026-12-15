@@ -617,7 +617,7 @@
                 return b;
             }));
             const p = creer('div', { className: 'ccc-so-panneau' }, attente('Erreurs du dernier import :', 1), attente('Ultra-Express à vérifier avant leur départ :', Math.min((g.ultra || 0) + 1, 7)));
-            p.style.cssText = `position: absolute; top: 4px; left: 0; right: 260px; max-height: ${g.haut - 8}px; overflow: hidden`;
+            p.style.cssText = `position: absolute; top: 14px; left: 0; right: 260px; max-height: ${g.haut - 18}px; overflow: hidden`;
             d.prepend(p);
             d.setAttribute('aria-busy', 'true');
             return d;
