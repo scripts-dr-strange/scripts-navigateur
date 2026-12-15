@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.1
-// @description  Commentaire CMS sur les clients et les extensions (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis
+// @version      1.2.0
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), vue d'attente de la liste des commandes, Ultra-Express en jaune fluo, coins arrondis
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
@@ -25,10 +25,12 @@
     const ARRONDI = '5px';              // coins des boutons, champs et petites zones
     const ARRONDI_BLOC = '10px';        // blocs blancs qui les contiennent : plus l'élément est grand, plus l'arrondi doit l'être pour sembler identique
     const TITRE_EXTENSION = 'Spécificité série';   // affiché après le jeu et le nom de l'extension
+    const TITRE_BLOC = 'Spécificité bloc';
     const COLONNES = [['Défaut', 'Petit poc (bordure droite)'], ['Autre info ?', 'Recto'], ['Impact', '9.5 à 9 le plus souvent'], ['Fréquence', '30%']];   // titre, exemple
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste du CMS s'affiche quoi qu'il arrive
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
+    const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
 
     const RACINE = location.pathname.match(/^\/[a-z]{2}(?=\/admin)/)?.[0] || '/fr';
@@ -96,6 +98,10 @@
         .ccc-cms-texte.serie { margin: 0 0 18px; background: #e6f1f8; border-left: 5px solid #2f86b5; font-size: 14px; font-weight: 400; }
         .ccc-cms-texte.serie > b { display: block; margin-bottom: 4px; }
 
+        .ccc-cms-texte.serie:has(+ .ccc-cms-texte) { margin-bottom: 8px; }
+        .ccc-cms-bas { display: flex; justify-content: space-between; gap: 16px; margin: 14px 0 0; }
+        .ccc-cms-lien { all: unset; cursor: pointer; color: #3f5066; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+        .ccc-cms-lien:hover, .ccc-cms-lien:focus-visible { color: #14587f; }
         .ccc-cms-fiche { margin-top: 24px; }
         .ccc-cms-grille { display: grid; gap: 6px; margin-bottom: 8px; }
         .ccc-cms-rang { display: grid; grid-template-columns: 2.3fr 1.2fr 1.8fr 1fr 26px; gap: 6px; align-items: center; }
@@ -108,7 +114,7 @@
         textarea.ccc-cms-libre.ccc-cms-libre { min-height: 90px; }
         .ccc-cms-pop.large { width: min(960px, 94vw); }
         .ccc-cms-fiche textarea, .ccc-cms-pop textarea { display: block; box-sizing: border-box; width: 100%; min-height: 170px; padding: 10px 12px; border: 1px solid #999; border-radius: ${ARRONDI}; background: #fff; color: #222; font-family: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
-        .ccc-cms-pied { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
+        .ccc-cms-pied { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px; }
         .ccc-cms-info { font-size: 13px; }
         .ccc-cms-info.erreur { color: #d00000; font-weight: 600; }
         .ccc-cms-info.ok { color: #1d7a33; }
@@ -126,6 +132,20 @@
     const cleTexte = t => String(t || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
     // Une extension = jeu + nom, toutes langues et tous codes confondus (une extension peut avoir plusieurs codes)
     const cleSerie = (jeu, nom) => jeu && nom ? `${cleTexte(jeu)} | ${cleTexte(nom)}` : null;
+    // Un bloc = son numéro dans le CMS (il peut être renommé, ex : année de fin) ; jeu et nom rendent le Sheets lisible
+    const cleBloc = (numero, jeu, nom, connues) => connues.find(k => k.startsWith(`bloc ${numero} | `)) || `bloc ${numero} | ${cleSerie(jeu, nom)}`;
+
+    // Langue abrégée sur une carte (FR) -> nom dans la liste des extensions (Francais)
+    const LANGUES = { FR: 'fran', EN: 'angl', JP: 'japon', JA: 'japon', KR: 'cor', KO: 'cor', DE: 'allem', IT: 'ital', ES: 'espa', PT: 'portu', CN: 'chin', ZH: 'chin', TH: 'tha', ID: 'indo' };
+
+    // Bloc d'une carte parmi les extensions de même nom ; null s'il reste un doute
+    function choisirBloc(lignes, code, langue) {
+        const seul = l => new Set(l.map(x => x[0])).size === 1 ? l[0][0] : null;
+        const l = LANGUES[langue.toUpperCase()], garder = (liste, f) => { const g = liste.filter(f); return g.length ? g : liste; };
+        const parCode = garder(lignes, x => x[1] === cleTexte(code));
+        return seul(lignes) || seul(parCode) || seul(garder(parCode, x => l && cleTexte(x[2]).includes(l)));
+    }
+
     const PUCE = /^\s*[-*•](?:\s+|$)/;
 
     // Sans puces vides à la fin
@@ -177,17 +197,6 @@
         if (!puce) return null;
         if (ligne === puce) return { valeur: valeur.slice(0, debut) + valeur.slice(position), position: debut };
         return { valeur: `${valeur.slice(0, position)}\n${puce}${valeur.slice(position)}`, position: position + 1 + puce.length };
-    }
-
-    // Met ou retire une puce sur les lignes sélectionnées
-    function basculerPuces(valeur, debut, fin) {
-        const a = debut ? valeur.lastIndexOf('\n', debut - 1) + 1 : 0;
-        let b = valeur.indexOf('\n', fin);
-        if (b < 0) b = valeur.length;
-        const lignes = valeur.slice(a, b).split('\n'), pleines = lignes.filter(l => l.trim());
-        const retirer = pleines.length > 0 && pleines.every(l => PUCE.test(l));
-        const bloc = lignes.map(l => retirer ? l.replace(PUCE, '') : PUCE.test(l) || (!l.trim() && lignes.length > 1) ? l : `• ${l}`).join('\n');
-        return { valeur: valeur.slice(0, a) + bloc + valeur.slice(b), position: a + bloc.length };
     }
 
     const MOIS = ['Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'];
@@ -291,16 +300,16 @@
         if (ancien) ancien.replaceWith(neuf); else placer(neuf);
     }
 
-    function poserIcone(hote, type, id, titre) {
+    function poserIcone(hote, type, id, titre, chercherBloc) {
         const c = lireCache(type, id), editeur = peutEcrire(type), visible = !!c?.texte || editeur;
         hote.classList.toggle('ccc-cms-hote', visible);
         poser(hote, ':scope > .ccc-cms-icone', JSON.stringify([id, c?.texte, c?.le, editeur]),
             () => visible && bouton(bulleSvg(!!c?.texte), `${c?.texte ? 'plein' : ''} ${editeur ? '' : 'lecture'}`,
-                c?.texte ? [texteAffiche(type, c.texte), signature(c)].filter(Boolean).join('\n\n') : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre) : null),
+                c?.texte ? [texteAffiche(type, c.texte), signature(c)].filter(Boolean).join('\n\n') : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre, chercherBloc) : null),
             e => hote.append(e));
     }
 
-    function bloc(type, c, titre, modifier) {
+    function encadre(type, c, titre, modifier) {
         const d = creer('div', { className: `ccc-cms-texte ${type === 'series' ? 'serie' : 'client'}` });
         if (titre) d.append(creer('b', { textContent: titre }));
         for (const l of texteAffiche(type, c.texte).split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
@@ -309,25 +318,24 @@
         return d;
     }
 
-    function zoneSaisie(texte) {
-        const t = creer('textarea', { value: texte });
+    function zoneSaisie() {
+        const t = creer('textarea');
         const mettre = r => { t.value = r.valeur; t.setSelectionRange(r.position, r.position); t.focus(); t.dispatchEvent(new Event('input')); };
         t.addEventListener('keydown', e => {
             if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing || t.selectionStart !== t.selectionEnd) return;
             const r = suiteDePuce(t.value, t.selectionStart);
             if (r) { e.preventDefault(); mettre(r); }
         });
-        const puces = creer('button', { type: 'button', className: 'btn btn-default', textContent: '• Puces', onclick: () => mettre(basculerPuces(t.value, t.selectionStart, t.selectionEnd)) });
-        return { t, puces };
+        return t;
     }
 
     // Champs de saisie d'un commentaire : texte seul pour un client, tableau des défauts puis texte libre pour une extension
     function creerSaisie(type) {
-        const { t, puces } = zoneSaisie('');
+        const t = zoneSaisie();
         const changement = { avertir: () => {} };
         t.addEventListener('input', () => changement.avertir());
         if (type !== 'series') {
-            return { noeuds: [t], puces, changement, lire: () => t.value, charger: x => { t.value = x || ''; }, viser: () => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } };
+            return { noeuds: [t], changement, lire: () => t.value, charger: x => { t.value = x || ''; }, viser: () => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } };
         }
         t.classList.add('ccc-cms-libre');
         const corps = creer('div', { className: 'ccc-cms-grille' });
@@ -357,7 +365,7 @@
         return {
             noeuds: [creer('div', { className: 'ccc-cms-rang', style: 'margin-bottom: 4px' }, ...COLONNES.map(([titre]) => creer('b', { textContent: titre }))), corps, plus,
                 creer('div', { className: 'ccc-cms-sous', textContent: 'Saisie libre' }), t],
-            puces, changement,
+            changement,
             lire: () => assembler(rangs().map(r => champs(r).map(c => c.value)), t.value),
             charger: x => {
                 const { defauts, libre } = decouper(x);
@@ -388,7 +396,7 @@
         return fermer;
     }
 
-    function ouvrirEditeur(type, id, titre) {
+    function ouvrirEditeur(type, id, titre, chercherBloc) {
         let c = lireCache(type, id), abandon = false;
         const saisie = creerSaisie(type);
         saisie.charger(c?.texte);
@@ -409,16 +417,24 @@
             }
             valider.disabled = false;
         } });
-        const fermer = ouvrirPop(type === 'clients' ? 'Commentaire CMS - client' : 'Commentaire CMS - extension', [
-            creer('p', { className: 'ccc-cms-aide', textContent: titre }), ...saisie.noeuds,
-            creer('div', { className: 'ccc-cms-pied' }, saisie.puces, info, valider),
-            creer('p', { className: 'ccc-cms-aide', style: 'margin: 12px 0 0', textContent: `${c?.texte ? 'Tout vider puis enregistrer pour supprimer. ' : ''}Cmd + Entrée pour enregistrer.` }),
-        ], () => {
+        const b = chercherBloc?.();
+        const versBloc = b && creer('button', { type: 'button', className: 'ccc-cms-lien', textContent: `${lireCache('series', b.id)?.texte ? 'Modifier le' : 'Ajouter un'} commentaire bloc`, onclick: () => {
+            if (!peutFermer()) return;
+            fermer();
+            ouvrirEditeur('series', b.id, b.titre);
+        } });
+        if (versBloc) versBloc.dataset.cccCmsBulle = b.titre;
+        const peutFermer = () => {
             if (abandon || contenuUtile(type, saisie.lire()) === contenuUtile(type, c?.texte)) return true;
             abandon = true;
             dire('Texte non enregistré : recommencer pour fermer sans enregistrer.', true);
             return false;
-        }, type === 'series');
+        };
+        const fermer = ouvrirPop(`Commentaire CMS - ${type === 'clients' ? 'client' : id.startsWith('bloc ') ? 'bloc' : 'extension'}`, [
+            creer('p', { className: 'ccc-cms-aide', textContent: titre }), ...saisie.noeuds,
+            creer('div', { className: 'ccc-cms-pied' }, info, valider),
+            creer('div', { className: 'ccc-cms-bas' }, creer('span', { className: 'ccc-cms-aide', style: 'margin: 0', textContent: `${c?.texte ? 'Tout vider puis enregistrer pour supprimer. ' : ''}Cmd + Entrée pour enregistrer.` }), ...versBloc ? [versBloc] : []),
+        ], peutFermer, type === 'series');
         saisie.changement.avertir = () => { abandon = false; };
         for (const n of saisie.noeuds) n.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); valider.click(); } });
         saisie.viser();
@@ -480,7 +496,7 @@
         if (form && email) {
             const c = lireCache('clients', email), editeur = peutEcrire('clients'), lu = !!c, configure = !!acces();
             // Aucun commentaire, ou réponse pas encore arrivée : rien n'est affiché
-            const contenu = () => c?.texte ? bloc('clients', c, '', editeur ? () => ouvrirEditeur('clients', email, titre) : null)
+            const contenu = () => c?.texte ? encadre('clients', c, '', editeur ? () => ouvrirEditeur('clients', email, titre) : null)
                 : !configure ? lienConfigurer()
                     : !lu && etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : null;
             poser(form, ':scope > .ccc-cms-zone', JSON.stringify([c?.texte, c?.le, editeur, configure, lu || etat.erreur]), () => {
@@ -491,16 +507,18 @@
 
         for (const n of document.querySelectorAll('table tr .card-number')) {
             const s = serieDeLigne(n.closest('tr'));
-            if (s) poserIcone(s.cellule, 'series', s.id, s.titre);
+            if (!s) continue;
+            poserIcone(s.cellule, 'series', s.id, s.titre, s.bloc);
+            if (acces()) s.bloc();   // blocs du jeu chargés d'avance, pour une fenêtre de notation immédiate
         }
         rendreNotation();
     }
 
     function serieDeLigne(tr) {
         const entetes = [...(tr.closest('table')?.tHead?.rows[0]?.cells || [])].map(texteDe);
-        const [jeu, nom] = [/^(jeu|game)$/i, /^ext\.?$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
-        const id = cleSerie(texteDe(jeu), texteDe(nom));
-        return id && { id, cellule: nom, titre: `${texteDe(jeu)} - ${texteDe(nom)} - ${TITRE_EXTENSION}` };
+        const cellules = [/^(jeu|game)$/i, /^ext\.?$/i, /^code$/i, /^(langue|language)$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
+        const [jeu, nom, code, langue] = cellules.map(texteDe), id = cleSerie(jeu, nom);
+        return id && { id, jeu, cellule: cellules[1], titre: `${jeu} - ${nom} - ${TITRE_EXTENSION}`, bloc: () => trouverBloc(jeu, nom, code, langue) };
     }
 
     let notationVue = null;
@@ -515,29 +533,82 @@
         if (!s) return;
         const mot = [...zone.querySelectorAll(':scope > .report-subtitle')].find(e => e.compareDocumentPosition(notation) & Node.DOCUMENT_POSITION_FOLLOWING);
         const c = lireCache('series', s.id), editeur = peutEcrire('series');
-        poser(zone, ':scope > .ccc-cms-texte', JSON.stringify([s.id, c?.texte, c?.le, editeur]),
-            () => c?.texte && bloc('series', c, s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre) : null), e => (mot || notation).before(e));
+        const b = s.bloc(), cb = b && lireCache('series', b.id);
+        poser(zone, ':scope > .ccc-cms-texte.bloc', JSON.stringify([b?.id, b?.titre, cb?.texte, cb?.le]), () => {
+            const e = cb?.texte && encadre('series', cb, b.titre);
+            e?.classList.add('bloc');
+            return e;
+        }, e => (mot || notation).before(e));
+        poser(zone, ':scope > .ccc-cms-texte:not(.bloc)', JSON.stringify([s.id, c?.texte, c?.le, editeur]),
+            () => c?.texte && encadre('series', c, s.titre, editeur ? () => ouvrirEditeur('series', s.id, s.titre, s.bloc) : null),
+            e => (zone.querySelector(':scope > .ccc-cms-texte.bloc') || mot || notation).before(e));
         if (!mot) return;
         // Commentaire affiché : son crayon suffit, la bulle "+" disparaît
-        if (c?.texte) { mot.querySelector(':scope > .ccc-cms-icone')?.remove(); mot.classList.remove('ccc-cms-hote'); } else poserIcone(mot, 'series', s.id, s.titre);
+        if (c?.texte) { mot.querySelector(':scope > .ccc-cms-icone')?.remove(); mot.classList.remove('ccc-cms-hote'); } else poserIcone(mot, 'series', s.id, s.titre, s.bloc);
     }
 
-    // ================== PAGES DES EXTENSIONS ==================
-    const [, jeuId, extId] = chemin.match(/^\/admin\/games\/(\d+)\/extensions\/(?:(\d+)\/edit|list)$/) || [];
-    let jeu = null;
+    // ================ JEUX, EXTENSIONS ET BLOCS ================
+    async function lirePage(adresse) {
+        const r = await fetch(`${RACINE}${adresse}`, { credentials: 'same-origin' });
+        if (!r.ok || /\/login/.test(r.url)) throw new Error(`page ${adresse} illisible`);
+        return new DOMParser().parseFromString(await r.text(), 'text/html');
+    }
 
-    // Les cartes affichent l'abréviation du jeu (POK), les pages d'extensions son numéro
-    async function trouverJeu() {
-        jeu = GM_getValue('jeux', {})[jeuId];
-        if (jeu) return;
-        const r = await fetch(`${RACINE}/admin/games/list`, { credentials: 'same-origin' });
-        const d = new DOMParser().parseFromString(await r.text(), 'text/html'), jeux = {};
-        for (const tr of d.querySelectorAll('table tbody tr')) {
+    // Les cartes affichent l'abréviation du jeu (POK), les pages des extensions et des blocs son numéro
+    async function listerJeux(convient) {
+        const connus = GM_getValue('jeux', {});
+        if (convient(connus)) return connus;
+        const jeux = {};
+        for (const tr of (await lirePage('/admin/games/list')).querySelectorAll('table tbody tr')) {
             const n = tr.querySelector('a[href*="/extensions/list"]')?.getAttribute('href').match(/games\/(\d+)\//)?.[1];
             if (n) jeux[n] = texteDe(tr.cells[1]);
         }
         GM_setValue('jeux', jeux);
-        jeu = jeux[jeuId];
+        return jeux;
+    }
+
+    const blocsLus = {}, blocsEssayes = {};
+
+    // Blocs d'un jeu : { noms: extension -> [[bloc, code, langues]], numeros: bloc -> numéro dans le CMS }
+    async function lireBlocs(jeu) {
+        const jeux = await listerJeux(j => Object.values(j).includes(jeu));
+        const n = Object.keys(jeux).find(k => jeux[k] === jeu);
+        if (!n) throw new Error(`jeu ${jeu} introuvable`);
+        const [extensions, liste] = await Promise.all([lirePage(`/admin/games/${n}/extensions/list`), lirePage(`/admin/games/${n}/blocks/list`)]);
+        const entetes = [...extensions.querySelectorAll('table thead th')].map(texteDe), col = r => entetes.findIndex(t => r.test(t));
+        const [iNom, iBloc, iCode, iLangue] = [/^(nom|name)$/i, /bloc/i, /code/i, /lang/i].map(col);
+        if (iNom < 0 || iBloc < 0) throw new Error('colonnes de la liste des extensions non reconnues');
+        const noms = {}, numeros = {};
+        for (const tr of extensions.querySelectorAll('table tbody tr')) {
+            if (tr.cells.length > iBloc) (noms[cleTexte(texteDe(tr.cells[iNom]))] ||= []).push([texteDe(tr.cells[iBloc]), cleTexte(texteDe(tr.cells[iCode])), texteDe(tr.cells[iLangue])]);
+        }
+        for (const a of liste.querySelectorAll('table tbody a[href$="/edit"]')) {
+            const m = a.getAttribute('href').match(/blocks\/(\d+)\/edit/);
+            if (m) numeros[texteDe(a.closest('tr').cells[0])] = m[1];
+        }
+        return { le: Date.now(), noms, numeros };
+    }
+
+    function trouverBloc(jeu, nom, code, langue) {
+        const d = blocsLus[jeu] ||= GM_getValue(`blocs-${jeu}`, null), lignes = d?.noms[cleTexte(nom)];
+        // Liste absente, ancienne, ou extension créée depuis : relue, au plus une fois toutes les 10 min
+        if ((!lignes || Date.now() - d.le > BLOCS_VALABLES_MS) && !(Date.now() - blocsEssayes[jeu] < 6e5)) {
+            blocsEssayes[jeu] = Date.now();
+            lireBlocs(jeu).then(x => { blocsLus[jeu] = x; GM_setValue(`blocs-${jeu}`, x); rendre(); }).catch(e => console.warn('[CCC personnalisation]', e));
+        }
+        const bloc = lignes && choisirBloc(lignes, code, langue), numero = bloc && d.numeros[bloc];
+        return numero ? { id: idBloc(numero, jeu, bloc), titre: `${jeu} - ${bloc} - ${TITRE_BLOC}` } : null;
+    }
+
+    const idBloc = (numero, jeu, nom) => cleBloc(numero, jeu, nom, Object.keys(GM_getValue('series', {})));
+
+    // ============ PAGES DES EXTENSIONS ET DES BLOCS ============
+    const [, jeuId, extId] = chemin.match(/^\/admin\/games\/(\d+)\/(?:extensions\/(?:(\d+)\/edit|list)|blocks\/\d+\/edit)$/) || [];
+    const blocId = chemin.match(/\/blocks\/(\d+)\/edit$/)?.[1];
+    let jeu = null;
+
+    async function trouverJeu() {
+        jeu = (await listerJeux(j => jeuId in j))[jeuId];
         if (!jeu) throw new Error(`jeu ${jeuId} introuvable dans la liste des jeux`);
     }
 
@@ -555,9 +626,10 @@
 
     let fiche = null;
     function rendreFiche() {
-        const champNom = document.querySelector('[name="card_extension[name]"]'), form = champNom?.form;
+        const champNom = document.querySelector(blocId ? '[name="card_block[name]"]' : '[name="card_extension[name]"]'), form = champNom?.form;
         if (!jeu || !form) return;
         fiche ||= construireFiche(form, champNom.defaultValue);
+        if (blocId && !lireCache('series', fiche.id)) fiche.id = idBloc(blocId, jeu, champNom.defaultValue);
         const c = lireCache('series', fiche.id), editeur = peutEcrire('series');
         fiche.edition.style.display = editeur ? '' : 'none';
         // Un texte en cours de saisie n'est jamais écrasé par une relecture
@@ -569,7 +641,7 @@
         const etiquette = JSON.stringify([editeur, c?.texte, c?.le, !!acces(), etat.erreur]);
         if (fiche.lecture.dataset.etat === etiquette) return;
         fiche.lecture.dataset.etat = etiquette;
-        const vue = editeur ? null : c?.texte ? bloc('series', c, fiche.titre) : !acces() ? lienConfigurer()
+        const vue = editeur ? null : c?.texte ? encadre('series', c, fiche.titre) : !acces() ? lienConfigurer()
             : etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : null;
         fiche.lecture.replaceChildren(...vue ? [vue] : []);
         fiche.zone.style.display = editeur || vue ? '' : 'none';
@@ -579,12 +651,12 @@
         const saisie = creerSaisie('series'), info = creer('span', { className: 'ccc-cms-info' }), lecture = creer('div');
         saisie.charger('');
         const valider = creer('button', { type: 'button', className: 'btn btn-primary', textContent: 'Enregistrer le commentaire' });
-        const titre = `${jeu} - ${nom} - ${TITRE_EXTENSION}`;
+        const titre = `${jeu} - ${nom} - ${blocId ? TITRE_BLOC : TITRE_EXTENSION}`;
         const edition = creer('div', {}, creer('label', { className: 'control-label', textContent: 'Commentaire CMS' }),
-            creer('p', { className: 'ccc-cms-aide', textContent: 'Affiché au-dessus de "Notation" pour toutes les cartes de cette extension. S\'enregistre à part du bouton "Valider" ci-dessus.' }),
-            ...saisie.noeuds, creer('div', { className: 'ccc-cms-pied' }, saisie.puces, info, valider));
+            creer('p', { className: 'ccc-cms-aide', textContent: `Affiché au-dessus de "Notation" pour toutes les cartes de ${blocId ? 'ce bloc' : 'cette extension'}. S'enregistre à part du bouton "Valider" ci-dessus.` }),
+            ...saisie.noeuds, creer('div', { className: 'ccc-cms-pied' }, info, valider));
         const zone = creer('div', { className: 'ccc-cms-fiche' }, lecture, edition);
-        const f = { id: cleSerie(jeu, nom), titre, saisie, lecture, edition, zone, initial: '', vu: 0 };
+        const f = { id: blocId ? idBloc(blocId, jeu, nom) : cleSerie(jeu, nom), titre, saisie, lecture, edition, zone, initial: '', vu: 0 };
         const dire = (m, classe = '') => { info.textContent = m; info.className = `ccc-cms-info ${classe}`; };
         saisie.changement.avertir = () => dire('');
         valider.onclick = async () => {
@@ -702,7 +774,7 @@
     function rendre() {
         try {
             if (estCommande) rendreCommande();
-            else if (extId) rendreFiche();
+            else if (extId || blocId) rendreFiche();
             else if (jeuId) rendreListeExtensions();
         } catch (e) { console.error('[CCC personnalisation]', e); }
     }
