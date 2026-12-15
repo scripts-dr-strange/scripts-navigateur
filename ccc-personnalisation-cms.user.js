@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.5.0
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, titre et icône d'onglet des commandes, double clic = dernier label dans le GradeReport
+// @version      1.6.0
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
@@ -798,7 +798,8 @@
             const depassee = c => fins[c.numero] && fins[c.numero].fin < aujourdhui;
             for (const c of commandes) {
                 const k = connues[c.numero];
-                if (k && !enTraitement2(c) && k.mode === c.mode.texte) fins[c.numero] = k;
+                // Date de Traitement 2 jamais réutilisée : elle ne vaut plus si la commande repasse en Traitement
+                if (k && !k.t2 && !enTraitement2(c) && k.mode === c.mode.texte) fins[c.numero] = k;
             }
             let illisibles = 0;
             const lireToutes = async (file, annoncer) => {
@@ -811,7 +812,7 @@
                         try {
                             const page = await lirePage(`/admin/ecommerce/orders/${c.numero}/show`, '/fr'), fin = lireFin(page);
                             lues[c.numero] = { ...compterCartes(page), fin };
-                            if (fin) fins[c.numero] = { fin, mode: c.mode.texte }; else delete fins[c.numero];
+                            if (fin) fins[c.numero] = { fin, mode: c.mode.texte, t2: enTraitement2(c) }; else delete fins[c.numero];
                         } catch { illisibles++; }
                         faites++;
                         if (annoncer && total > 40 && faites % 5 === 0) { retards.message = `Première lecture : ${faites} / ${total} commandes`; rendreRetards(); }
@@ -941,7 +942,7 @@
     }
     for (const t of ['mouseover', 'click', 'focusin']) document.addEventListener(t, arrondirMenu);
 
-    // ============ ONGLET D'UNE COMMANDE : ICÔNE ET TITRE ============
+    // ============ ONGLETS : ICÔNES ET TITRE DES COMMANDES ============
     // Couleur de l'icône selon le mode (fin de la classe "label-processing-..._mode")
     const COULEURS_MODE = {
         'economic': 'rgb(68, 218, 255)',       // Économique
@@ -1024,12 +1025,10 @@
         const badge = document.querySelector('fieldset > h4 > span[class*="label-processing-"]');
         const mode = badge?.className.match(/label-processing-[^\s_]+_([\w-]+)/)?.[1];
         const couleur = COULEURS_MODE[mode];
-        // Mode inconnu : on garde l'icône d'origine
-        if (!couleur) return;
+        // Mode inconnu : icône classique
+        if (!couleur) { poserIconeOnglet(dessinerIconePage('')); return; }
 
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 64;
-        const ctx = canvas.getContext('2d');
+        const canvas = creer('canvas', { width: 64, height: 64 }), ctx = canvas.getContext('2d');
         // Avec une ligne de statut, le rond est réduit pour lui laisser la place
         const ligne = couleurStatut();
         const rayon = ligne ? 26 : 32;
@@ -1044,24 +1043,63 @@
             ctx.fillRect(0, 64 - HAUTEUR_LIGNE, 64, HAUTEUR_LIGNE);
         }
 
-        // Logo centré : blanc en Super-Express, noir sinon
-        const hauteur = HAUTEUR_LOGO * rayon / 32;
-        const echelle = hauteur / 255.32;
-        ctx.translate(32 - (243.07 * echelle) / 2, rayon - hauteur / 2);
-        ctx.scale(echelle, echelle);
-        ctx.fillStyle = mode === 'super-express' ? '#fff' : '#000';
-        ctx.fill(new Path2D(LOGO_CCC));
+        // Logo blanc en Super-Express, noir sinon
+        dessinerLogo(ctx, 32, rayon, HAUTEUR_LOGO * rayon / 32, mode === 'super-express' ? '#fff' : '#000');
 
         const avancement = avancementCartes();
         if (avancement) dessinerPastille(ctx, avancement);
 
-        document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
-        const lien = document.createElement('link');
-        lien.rel = 'icon';
-        lien.type = 'image/png';
-        lien.href = canvas.toDataURL('image/png');
-        document.head.appendChild(lien);
+        poserIconeOnglet(canvas);
     }
+
+    function dessinerLogo(ctx, cx, cy, hauteur, couleur) {
+        const echelle = hauteur / 255.32;
+        ctx.save();
+        ctx.translate(cx - (243.07 * echelle) / 2, cy - hauteur / 2);
+        ctx.scale(echelle, echelle);
+        ctx.fillStyle = couleur;
+        ctx.fill(new Path2D(LOGO_CCC));
+        ctx.restore();
+    }
+
+    function poserIconeOnglet(canvas) {
+        document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
+        document.head.append(creer('link', { rel: 'icon', type: 'image/png', href: canvas.toDataURL('image/png') }));
+    }
+
+    // Icône des autres pages, sur fond blanc pour rester lisible dans un onglet sombre
+    function dessinerIconePage(page) {
+        const canvas = creer('canvas', { width: 64, height: 64 }), ctx = canvas.getContext('2d');
+        const forme = (couleur, x, y, l, h, r) => { ctx.fillStyle = couleur; ctx.beginPath(); ctx.roundRect(x, y, l, h, r); ctx.fill(); };
+        const rond = (couleur, x, y, r) => { ctx.fillStyle = couleur; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); };
+        if (page === 'imports') {
+            // Appareil photo : le logo remplace l'objectif
+            forme('#2f86b5', 18, 3, 28, 16, 6);
+            forme('#2f86b5', 0, 11, 64, 50, 10);
+            rond('#fff', 32, 36, 22);
+            dessinerLogo(ctx, 31, 36, 30, '#000');
+        } else if (page === 'scans') {
+            // Cadre de visée autour du logo
+            forme('#fff', 0, 0, 64, 64, 12);
+            ctx.strokeStyle = '#f08a00';
+            ctx.lineWidth = 8;
+            ctx.lineCap = ctx.lineJoin = 'round';
+            for (const [x, y, dx, dy] of [[4, 4, 1, 1], [60, 4, -1, 1], [4, 60, 1, -1], [60, 60, -1, -1]]) {
+                ctx.beginPath();
+                ctx.moveTo(x + 13 * dx, y);
+                ctx.lineTo(x, y);
+                ctx.lineTo(x, y + 13 * dy);
+                ctx.stroke();
+            }
+            dessinerLogo(ctx, 31, 32, 38, '#000');
+        } else {
+            rond('#fff', 32, 32, 32);
+            dessinerLogo(ctx, 30, 32, 48, '#000');
+        }
+        return canvas;
+    }
+
+    const ICONES_PAGES = { '/admin/card-order-items/scans': 'scans', '/admin/card-scan-imports': 'imports' };
 
     // Titre : numéro seul, ou numéro + nom + prénom pour les comptes cochés dans l'onglet "Autorisations" du Sheets
     function titrerOnglet() {
@@ -1134,10 +1172,10 @@
     if (liste) pageListe().catch(e => console.error('[CCC personnalisation]', e));
 
     const pret = () => {
+        isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(dessinerIconePage(ICONES_PAGES[Object.keys(ICONES_PAGES).find(p => chemin.startsWith(p))] || '')));
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
         if (liste) activerBulles();
         if (!estCommande && !jeuId) return;
-        if (estCommande) isoler(colorerOnglet);
         activerBulles();
         rendre();
         actualiser();
