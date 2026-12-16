@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.7.1
+// @version      1.8.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -1140,12 +1140,72 @@
         '/admin/card-scan-imports': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 0 245.03 245.03"><defs><style>.cls-1{stroke:#fff;stroke-width:.05px;}.cls-1,.cls-2,.cls-3{fill:none;stroke-miterlimit:10;}.cls-2{stroke:#1d1d1b;stroke-linecap:round;stroke-width:14.17px;}.cls-3{stroke:#000;stroke-width:12.5px;}@media(prefers-color-scheme:dark){.cls-2,.cls-3{stroke:#fff}path{fill:#fff}}</style></defs><path class="cls-3" d="M140.89,113.43h-23.05v-4.77c0-9.4-7.62-17.02-17.02-17.02h-42.98c-9.4,0-17.02,7.62-17.02,17.02v4.77h-23.05c-6.36,0-11.51,5.15-11.51,11.51v75.43c0,6.36,5.15,11.51,11.51,11.51h123.14c6.36,0,11.51-5.15,11.51-11.51v-75.43c0-6.36-5.15-11.51-11.51-11.51Z"/><path d="M113.19,136.79c.52.17.87.65.87,1.2,0,3.79,0,7.58,0,11.38,0,.61-.03.64-.63.64-2.72,0-5.44,0-8.16,0-.56,0-.61-.04-.61-.6,0-1.84-.01-3.68-.01-5.52,0-.25-.06-.33-.42-.45-.04-.01-5.22-1.72-5.23-1.73-.56-.24-.77-.23-1.05.15l-12.24,16.83c-.69.96-.7.95,0,1.91l12.28,16.86c.16.22.45.31.71.22,1.74-.57,3.47-1.13,5.19-1.69.45-.15.76-.57.76-1.04.01-1.69,0-3.38,0-5.07,0-.55.05-.6.6-.6,2.73,0,5.46,0,8.19,0,.56,0,.6.04.6.6,0,3.89,0,7.78,0,11.67,0,.44-.28.82-.7.96l-41.73,13.55c-.54.18-.62.16-.97-.33l-25.58-35.17c-.66-.9-.65-.9.02-1.83,0,0,25.3-34.75,25.6-35.17s.43-.44.89-.29l41.6,13.51ZM74,185.36c.18.24.4.18.57.14.95-.26,1.88-.57,2.86-.87-.12-.17-.22-.3-.31-.43-5.77-7.93-11.54-15.86-17.3-23.79-.5-.69-.5-.79,0-1.47l17.64-24.25c-.85-.27-1.67-.54-2.49-.79-.72-.22-.87-.17-1.29.42l-17.95,24.66c-.4.55-.41.78,0,1.34l18.29,25.05ZM74.76,160.44c-.54-.74-.53-.81-.01-1.53l14.74-20.29-3.2-1.04c-.07-.02-.15,0-.2.07l-15.52,21.32c-.4.55-.41.81,0,1.37l15.41,21.15c.16.22.28.25.52.17.29-.1.58-.21.88-.3.75-.23,1.36-.44,2.09-.68l-14.71-20.24Z"/><line class="cls-2" x1="141.37" y1="7.09" x2="227.93" y2="7.09"/><line class="cls-2" x1="141.37" y1="39.27" x2="227.93" y2="39.27"/><line class="cls-2" x1="141.37" y1="72.86" x2="187.97" y2="72.86"/></svg>',
         '/admin/card-order-items': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -44.01 239.43 239.43"><defs><style>.cls-1{fill:none;stroke:#1d1d1b;stroke-linecap:round;stroke-miterlimit:10;stroke-width:19.84px;}@media(prefers-color-scheme:dark){.cls-1{stroke:#fff}path{fill:#fff}}</style></defs><path d="M67.05,74.02c.36.12.61.45.61.83,0,2.62,0,5.25,0,7.87,0,.42-.02.45-.44.45-1.9,0-3.8,0-5.69,0-.39,0-.42-.03-.43-.41,0-1.27-.01-2.55-.01-3.82,0-.17-.04-.23-.29-.31-.03,0-3.64-1.19-3.65-1.19-.39-.17-.54-.16-.73.11l-8.54,11.65c-.48.66-.49.66,0,1.32l8.57,11.67c.11.15.31.21.49.15,1.21-.39,2.42-.78,3.62-1.17.31-.1.53-.39.53-.72,0-1.17,0-2.34,0-3.51,0-.38.03-.42.42-.42,1.91,0,3.81,0,5.72,0,.39,0,.42.03.42.42,0,2.69,0,5.38,0,8.07,0,.3-.2.57-.49.66l-29.13,9.38c-.38.12-.43.11-.68-.23l-17.86-24.34c-.46-.62-.45-.63.01-1.26,0,0,17.66-24.04,17.87-24.33s.3-.3.62-.2l29.03,9.35ZM39.69,107.63c.12.17.28.13.4.1.66-.18,1.31-.39,1.99-.6-.09-.12-.15-.21-.21-.3-4.03-5.49-8.05-10.98-12.08-16.46-.35-.48-.35-.55,0-1.02l12.31-16.78c-.59-.19-1.16-.38-1.73-.55-.5-.15-.6-.12-.9.29l-12.53,17.06c-.28.38-.28.54,0,.93l12.76,17.33ZM40.22,90.38c-.37-.51-.37-.56,0-1.06l10.29-14.04-2.23-.72c-.05-.02-.11,0-.14.05l-10.83,14.75c-.28.38-.28.56,0,.95l10.76,14.63c.11.15.2.17.36.12.2-.07.41-.15.61-.21.52-.16.95-.3,1.46-.47l-10.27-14Z"/><line class="cls-1" x1="155.42" y1="31.89" x2="229.51" y2="31.89"/><line class="cls-1" x1="155.42" y1="75.71" x2="229.51" y2="75.71"/><line class="cls-1" x1="155.42" y1="121.44" x2="229.51" y2="121.44"/><line class="cls-1" x1="119.44" y1="31.89" x2="119.44" y2="31.89"/><line class="cls-1" x1="119.44" y1="75.71" x2="119.44" y2="75.71"/><line class="cls-1" x1="119.44" y1="121.44" x2="119.44" y2="121.44"/><path d="M87.54,5.27c0-2.91-2.36-5.27-5.27-5.27H5.27C2.36,0,0,2.36,0,5.27v140.89c0,2.91,2.36,5.27,5.27,5.27h77.01c2.91,0,5.27-2.36,5.27-5.27V5.27ZM76.3,138.41H11.83V44.36h64.47v94.05ZM76.3,30.17H11.83V12.42h64.47v17.74Z"/></svg>',
         '/admin/ecommerce/orders': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-50.43 0 258.42 258.42"><defs><style>.cls-1{stroke:#fff;stroke-width:.05px;}.cls-1,.cls-2{fill:none;stroke-miterlimit:10;}.cls-2{stroke:#1d1d1b;stroke-linecap:round;stroke-width:19.84px;}@media(prefers-color-scheme:dark){.cls-2{stroke:#fff}path{fill:#fff}}</style></defs><path d="M123.05,18.71c.71.23,1.2.9,1.2,1.65,0,5.22,0,10.44,0,15.66,0,.84-.04.89-.87.89-3.74,0-7.48,0-11.23,0-.77,0-.84-.06-.84-.82,0-2.53-.02-5.07-.02-7.6,0-.35-.08-.46-.57-.62-.06-.02-7.19-2.37-7.2-2.38-.77-.33-1.07-.31-1.44.21l-16.85,23.17c-.96,1.31-.96,1.3,0,2.63l16.9,23.21c.23.3.62.42.98.31,2.39-.78,4.77-1.55,7.14-2.33.62-.2,1.04-.78,1.04-1.43.01-2.33,0-4.65.01-6.98,0-.76.06-.83.83-.83,3.76,0,7.52,0,11.28,0,.77,0,.82.06.82.83,0,5.35,0,10.71,0,16.06,0,.6-.39,1.13-.96,1.32l-57.44,18.65c-.75.24-.86.21-1.34-.45L29.3,51.44c-.9-1.24-.9-1.25.03-2.52,0,0,34.83-47.83,35.24-48.41s.59-.61,1.23-.4l57.25,18.59ZM69.11,85.56c.24.33.56.25.79.19,1.3-.36,2.59-.78,3.93-1.2-.17-.24-.3-.42-.42-.59-7.94-10.92-15.88-21.83-23.82-32.75-.69-.95-.69-1.09-.01-2.03l24.28-33.38c-1.17-.37-2.29-.75-3.42-1.09-.99-.3-1.19-.23-1.78.58l-24.71,33.94c-.55.76-.56,1.08,0,1.84l25.17,34.47ZM70.16,51.26c-.74-1.01-.74-1.12-.02-2.11l20.28-27.92-4.4-1.43c-.1-.03-.21,0-.28.09l-21.36,29.34c-.55.76-.56,1.11,0,1.88l21.21,29.11c.22.3.39.35.72.23.4-.14.8-.29,1.21-.42,1.03-.32,1.87-.6,2.88-.93l-20.25-27.86Z"/><line class="cls-2" x1="45.9" y1="130.79" x2="147.65" y2="130.79"/><line class="cls-2" x1="45.9" y1="174.61" x2="147.65" y2="174.61"/><line class="cls-2" x1="45.9" y1="220.34" x2="147.65" y2="220.34"/><line class="cls-2" x1="9.92" y1="130.79" x2="9.92" y2="130.79"/><line class="cls-2" x1="9.92" y1="174.61" x2="9.92" y2="174.61"/><line class="cls-2" x1="9.92" y1="220.34" x2="9.92" y2="220.34"/></svg>',
-        '/admin/ecommerce/promotions': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><style>.a{fill:none;stroke:#1d1d1b;stroke-width:15px;stroke-linecap:round;stroke-linejoin:round}@media(prefers-color-scheme:dark){.a{stroke:#fff}path{fill:#fff}path.a{fill:none}}</style></defs><path class="a" d="M118 10H212a18 18 0 0 1 18 18v94a20 20 0 0 1-6 14L136 224a20 20 0 0 1-28 0L16 132a20 20 0 0 1 0-28L104 16a20 20 0 0 1 14-6Z"/><circle class="a" cx="185" cy="55" r="6.5"/><path transform="translate(61.590866363778794 73) scale(0.4230)" d="M240,47.57a4.39,4.39,0,0,1,3,4.18v39.8c0,2.15-.11,2.26-2.21,2.26H212.32c-2,0-2.12-.16-2.13-2.08,0-6.45-.05-12.89-.05-19.33,0-.88-.21-1.17-1.46-1.57l-18.3-6c-2-.84-2.71-.79-3.67.53l-42.83,58.9c-2.43,3.34-2.43,3.32,0,6.69l43,59a2.24,2.24,0,0,0,2.48.78q9.14-3,18.16-5.93a3.84,3.84,0,0,0,2.66-3.63c0-5.92,0-11.84,0-17.75,0-1.94.17-2.1,2.12-2.1H241c2,0,2.1.14,2.1,2.11V204.2a3.53,3.53,0,0,1-2.44,3.36L94.62,255c-1.89.61-2.17.54-3.4-1.14L1.71,130.76c-2.3-3.16-2.28-3.17.06-6.4,0,0,88.54-121.58,89.59-123s1.5-1.54,3.13-1ZM102.9,217.5a1.61,1.61,0,0,0,2,.49c3.31-.93,6.58-2,10-3.05-.44-.61-.75-1.06-1.08-1.5L53.27,130.19c-1.76-2.42-1.77-2.77,0-5.16L115,40.19c-3-1-5.83-1.9-8.7-2.77-2.52-.76-3-.59-4.52,1.48L38.92,125.19c-1.39,1.92-1.42,2.73,0,4.68ZM157,201.11,105.57,130.3c-1.87-2.58-1.87-2.84,0-5.36L157.1,54l-11.18-3.63a.62.62,0,0,0-.7.23l-54.3,74.58c-1.41,1.94-1.42,2.84,0,4.8l53.91,74a1.33,1.33,0,0,0,1.83.59Z"/></svg>',
     };
+    // Icônes construites dans le même style : un objet avec le logo CCC, plus un petit signe violet selon la page
+    // (crayon = modifier, plus = ajouter, flèche = importer). L'objet est découpé autour du signe.
+    const trait = (d, epaisseur) => `<path class="a" d="${d}"${epaisseur ? ` style="stroke-width:${epaisseur}px"` : ''}/>`;
+    const rond = (x, y, r) => `<circle class="a" cx="${x}" cy="${y}" r="${r}"/>`;
+    const logoIcone = (x, y, hauteur) => {
+        const echelle = hauteur / 255.32;
+        return `<path class="l" transform="translate(${(x - 243.07 * echelle / 2).toFixed(2)} ${(y - hauteur / 2).toFixed(2)}) scale(${echelle.toFixed(4)})" d="${LOGO_CCC}"/>`;
+    };
+    // "signe" est vrai quand un signe violet est ajouté : le logo se décale pour lui laisser la place
+    const OBJETS = {
+        promotion: signe => trait('M118 10H212a18 18 0 0 1 18 18v94a20 20 0 0 1-6 14L136 224a20 20 0 0 1-28 0L16 132a20 20 0 0 1 0-28L104 16a20 20 0 0 1 14-6Z') + trait('M185 55h.01', 28) + (signe ? logoIcone(96, 112, 100) : logoIcone(113, 127, 108)),
+        clients: () => `<g style="--e:13px">${rond(54, 76, 27)}${trait('M8 182V168a44 44 0 0 1 44-44h4a44 44 0 0 1 44 44v14a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9Z')}</g>${logoIcone(53, 161, 44)}${[76, 120, 164].map(y => trait(`M133 ${y}h.01M168 ${y}h62`, 19)).join('')}`,
+        client: signe => rond(120, 54, 43) + trait('M26 218V196a70 70 0 0 1 70-70h48a70 70 0 0 1 70 70v22a13 13 0 0 1-13 13H39a13 13 0 0 1-13-13Z') + (signe ? logoIcone(86, 181, 66) : logoIcone(120, 180, 70)),
+        groupe: signe => rond(92, 62, 38) + trait('M10 214V194a62 62 0 0 1 62-62h40a62 62 0 0 1 62 62v20a12 12 0 0 1-12 12H22a12 12 0 0 1-12-12Z') + logoIcone(signe ? 74 : 91, 182, 62) + trait('M157 26a38 38 0 0 1 0 72M194 137a62 62 0 0 1 36 57v20a12 12 0 0 1-12 12h-12'),
+        jeu: signe => trait('M84 34a16 16 0 0 1 16-16H202a16 16 0 0 1 16 16V168a16 16 0 0 1-14 16') + trait('M38 56H148a16 16 0 0 1 16 16V216a16 16 0 0 1-16 16H38a16 16 0 0 1-16-16V72a16 16 0 0 1 16-16Z') + (signe ? logoIcone(82, 128, 84) : logoIcone(92, 144, 98)),
+        bloc: signe => trait('M20 22H220a10 10 0 0 1 10 10V68a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10V32a10 10 0 0 1 10-10ZM24 78V206a14 14 0 0 0 14 14H202a14 14 0 0 0 14-14V78') + (signe ? logoIcone(86, 144, 84) : logoIcone(119, 149, 96)),
+        extension: signe => trait('M48 14L66 26L84 14L102 26L120 14L138 26L156 14L174 26L192 14V226L174 214L156 226L138 214L120 226L102 214L84 226L66 214L48 226ZM48 54H192') + (signe ? logoIcone(102, 118, 84) : logoIcone(119, 132, 104)),
+        code: () => logoIcone(119, 58, 108) + [[28, 15], [58, 9], [86, 20], [118, 9], [146, 15], [180, 9], [210, 17]].map(([x, e]) => `<path class="a" style="stroke-width:${e}px;stroke-linecap:butt" d="M${x} 138V232"/>`).join(''),
+        langue: () => trait('M34 12V230M34 24H212a10 10 0 0 1 8 16L192 88L220 138a10 10 0 0 1-8 16H34') + logoIcone(106, 89, 86),
+        specificite: signe => trait(`M120 24H42a16 16 0 0 0-16 16V214a16 16 0 0 0 16 16H${signe ? 130 : '158a16 16 0 0 0 16-16V124'}`) + (signe ? logoIcone(86, 138, 84) : logoIcone(98, 146, 100)) + '<path class="f" d="M184 8C188 42 196 50 230 56C196 62 188 70 184 104C180 70 172 62 138 56C172 50 180 42 184 8Z"/>',
+        traitement: signe => rond(120, 138, 92) + trait('M92 11H148M120 11V44M196 48L210 62') + (signe ? logoIcone(100, 130, 86) : logoIcone(116, 138, 100)),
+        aide: signe => trait('M122 46H30a18 18 0 0 0-18 18V170a18 18 0 0 0 18 18H46V228L92 188H178a18 18 0 0 0 18-18V132') + (signe ? logoIcone(80, 118, 82) : logoIcone(94, 117, 88)) + trait('M160 40a30 30 0 1 1 42 28c-9 5-12 9-12 20M190 112h.01', 18),
+    };
+    const SIGNES = {
+        modifier: { dessin: 'M-17-47h34v14h-34ZM-17-18h34v50L0 58L-17 32Z', contour: 'M-17-47h34v79L0 58L-17 32Z', place: 'translate(183 183) rotate(45)' },
+        ajouter: { dessin: 'M176 132h16v36h36v16h-36v36h-16v-36h-36v-16h36Z' },
+        importer: { dessin: 'M176 128h16v48h26L184 224L150 176h26Z' },
+    };
+
+    function dessinerIcone(objet, signe) {
+        const style = '<style>.a,.f{stroke:#1d1d1b;stroke-width:var(--e,15px);stroke-linecap:round;stroke-linejoin:round}.a{fill:none}.f{fill:#1d1d1b;stroke-width:6px}.v{fill:#c46fbc;stroke:#c46fbc;stroke-width:8px;stroke-linejoin:round}@media(prefers-color-scheme:dark){.a,.f{stroke:#fff}.f,.l{fill:#fff}}</style>';
+        let dessin = OBJETS[objet](!!signe);
+        if (signe) {
+            const { dessin: d, contour = d, place = '' } = SIGNES[signe];
+            dessin = `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="240"><path fill="#fff" d="M0 0h240v240H0z"/><path d="M160 240L240 160V240Z"/><path transform="${place}" stroke="#000" stroke-width="38" stroke-linejoin="round" d="${contour}"/></mask><g mask="url(#m)">${dessin}</g><path class="v" transform="${place}" d="${d}"/>`;
+        }
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">${style}${dessin}</svg>`;
+    }
+
+    // Page => objet. La première ligne qui convient l'emporte
+    const PAGES_OBJETS = [
+        [/^\/admin\/ecommerce\/promotions(\/|$)/, 'promotion'],
+        [/^\/admin\/ecommerce\/customers\/groups(\/|$)/, 'groupe'],
+        [/^\/admin\/ecommerce\/customers$/, 'clients'],
+        [/^\/admin\/ecommerce\/customers\//, 'client'],
+        [/^\/admin\/games\/languages(\/|$)/, 'langue'],
+        [/^\/admin\/games\/specificities\//, 'specificite'],
+        [/^\/admin\/games\/processings\//, 'traitement'],
+        [/^\/admin\/games\/help_texts\//, 'aide'],
+        [/^\/admin\/games\/\d+\/blocks\//, 'bloc'],
+        [/^\/admin\/games\/\d+\/extensions\/codes\//, 'code'],
+        [/^\/admin\/games\/\d+\/extensions\//, 'extension'],
+        [/^\/admin\/games\//, 'jeu'],
+    ];
+
+    function iconeObjet() {
+        const objet = PAGES_OBJETS.find(([page]) => page.test(chemin))?.[1];
+        const signe = /\/edit(\/|$)/.test(chemin) ? 'modifier' : /\/create$/.test(chemin) ? 'ajouter' : /\/import$/.test(chemin) ? 'importer' : '';
+        return objet && dessinerIcone(objet, signe);
+    }
+
     const ICONE_CLASSIQUE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6.12 0 255.32 255.32"><style>@media(prefers-color-scheme:dark){path{fill:#fff}}</style><path d="${LOGO_CCC}"/></svg>`;
     // Du plus précis au plus général : la page des scans est rangée sous celle des cartes.
     // Liste des commandes : la page elle-même seulement, pas celles rangées dessous
-    const iconePage = () => `data:image/svg+xml,${encodeURIComponent(ICONES_PAGES[Object.keys(ICONES_PAGES).find(p => chemin === p || (p !== '/admin/ecommerce/orders' && chemin.startsWith(`${p}/`)))] || ICONE_CLASSIQUE)}`;
+    const iconePage = () => `data:image/svg+xml,${encodeURIComponent(ICONES_PAGES[Object.keys(ICONES_PAGES).find(p => chemin === p || (p !== '/admin/ecommerce/orders' && chemin.startsWith(`${p}/`)))] || iconeObjet() || ICONE_CLASSIQUE)}`;
 
     // Titre : numéro seul, ou numéro + nom + prénom pour les comptes cochés dans l'onglet "Autorisations" du Sheets
     function titrerOnglet() {
