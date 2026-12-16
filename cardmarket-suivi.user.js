@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.39.1
+// @version      1.40.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -276,7 +276,10 @@
     .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
     .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
     .cmf-paused h2{margin:0 0 2px;font-size:20px}
-    .cmf-paused .cmf-grid{grid-template-columns:1fr}
+    .cmf-paused .cmf-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+    .cmf-paused .cmf-card a{gap:6px;padding:6px 20px 6px 6px}
+    .cmf-paused .cmf-card strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.25}
+    .cmf-paused .cmf-grid p{grid-column:1/-1}
     .cmf-paused .cmf-card{opacity:.8}
     .cmf-paused .cmf-grid p{margin:0;font-size:12px;color:#888}
     .cmf-paused>p{margin:0 0 6px;font-size:12px;color:#777}
@@ -1249,7 +1252,7 @@
       button('+ Nouvelle zone', () => addZone(game)));
     if (list.length) {
       head.append(button('↻ Vérifier les annonces', () => checkNewOffers(game, 10 * 60e3)),
-        checkbox('Vérifier automatiquement (toutes les 6 h)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
+        checkbox('Vérifier automatiquement (tous les jours à 9h30)', auto, (v) => { saveSettings({ autoCheck: v }); if (v) checkNewOffers(game, AUTO_DELAY); renderAll(); }),
         el('span', { className: 'cmf-status', textContent: homeStatus }));
     }
     if (list.length) {
@@ -1317,7 +1320,15 @@
   }
 
   // ---------- Nouvelles offres ----------
-  const AUTO_DELAY = 6 * 3600e3;
+  // Vérification automatique : une fois par jour, à partir de 9h30 (heure locale)
+  const AUTO_HOUR = 9, AUTO_MIN = 30;
+  const lastAutoSlot = (now = Date.now()) => {
+    const d = new Date(now);
+    d.setHours(AUTO_HOUR, AUTO_MIN, 0, 0);
+    if (d.getTime() > now) d.setDate(d.getDate() - 1);
+    return d.getTime();
+  };
+  const AUTO_DELAY = 'auto';
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function fetchOffers(url) {
@@ -1377,7 +1388,8 @@
   let checking = false;
   async function checkNewOffers(game, maxAge) {
     if (checking || Date.now() - GM_getValue('checkLock', 0) < 20000) return;
-    const due = followed().filter((f) => f.game === game && Date.now() - (f.checkedAt || 0) > maxAge);
+    const limit = maxAge === AUTO_DELAY ? Date.now() - lastAutoSlot() : maxAge; // cartes pas vérifiées depuis le dernier 9h30
+    const due = followed().filter((f) => f.game === game && Date.now() - (f.checkedAt || 0) > limit);
     if (!due.length) { homeStatus = 'Déjà vérifié récemment.'; renderAll(); return; }
     checking = true;
     try {
@@ -2692,7 +2704,12 @@
       if (f.getAttribute('id') === 'FilterForm' || f.querySelector('[name="userInventoryFilterMode"]')) markManual();
     }, true);
     renderAll();
-    if (homeGame() && settings().autoCheck) checkNewOffers(homeGame(), AUTO_DELAY);
+    if (homeGame() && settings().autoCheck) {
+      checkNewOffers(homeGame(), AUTO_DELAY);
+      // Page laissée ouverte : relance à la prochaine échéance de 9h30
+      const next = lastAutoSlot() + 24 * 3600e3;
+      setTimeout(() => { if (settings().autoCheck && homeGame()) checkNewOffers(homeGame(), AUTO_DELAY); }, Math.min(next - Date.now() + 5000, 2 ** 31 - 1));
+    }
     // "Show more results" et autres chargements dynamiques
     let timer = null;
     new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(renderAll, 200); })
