@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.10.1
+// @version      1.10.2
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -106,6 +106,7 @@
         .ccc-cms-zone .ccc-cms-texte + .ccc-cms-texte { margin-top: 8px; }
         .ccc-cms-texte.client > b { display: block; margin-bottom: 2px; font-size: 13px; }
         .ccc-cms-texte.serie > b { display: block; margin-bottom: 4px; }
+        .ccc-cms-texte.serie > b small { font-size: 11px; font-weight: 400; opacity: .75; }
 
         .ccc-cms-texte.serie:has(+ .ccc-cms-texte) { margin-bottom: 8px; }
         .ccc-cms-bas { display: flex; justify-content: space-between; gap: 16px; margin: 14px 0 0; }
@@ -250,8 +251,6 @@
     }
     // ================= FIN LOGIQUE (testée) =================
 
-    const signature = c => [c?.auteur, c?.le && dateCourte(new Date(c.le), new Date())].filter(Boolean).join(' - ');
-
     // =================== DONNÉES PARTAGÉES ===================
     // Le Google Sheets fait foi. Une copie par Mac permet un affichage immédiat, puis est rafraîchie.
     const utilisateur = () => texteDe(document.querySelector('.new-navbar .navbar-text.pull-right')).replace(/^(bonjour|hello)\s+/i, '');
@@ -351,15 +350,16 @@
         hote.classList.toggle('ccc-cms-hote', visible);
         poser(hote, ':scope > .ccc-cms-icone', JSON.stringify([id, c?.texte, c?.le, editeur]),
             () => visible && bouton(bulleSvg(!!c?.texte), `${c?.texte ? 'plein' : ''} ${editeur ? '' : 'lecture'}`,
-                c?.texte ? [texteAffiche(type, c.texte), signature(c)].filter(Boolean).join('\n\n') : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre, chercherBloc) : null),
+                c?.texte ? texteAffiche(type, c.texte) : 'Ajouter un commentaire CMS', editeur ? () => ouvrirEditeur(type, id, titre, chercherBloc) : null),
             e => hote.append(e));
     }
 
     function encadre(type, c, titre, modifier, carte) {
         const d = creer('div', { className: `ccc-cms-texte ${type === 'series' ? 'serie' : 'client'}` });
-        if (titre) d.append(creer('b', { textContent: titre }));
+        // "Spécificité série" ou "Spécificité bloc" en petit, après le nom
+        const fin = [TITRE_EXTENSION, TITRE_BLOC].find(t => titre.endsWith(` - ${t}`));
+        if (titre) d.append(creer('b', {}, fin ? titre.slice(0, -fin.length) : titre, ...fin ? [creer('small', { textContent: fin })] : []));
         for (const l of texteAffiche(type, c.texte, carte).split('\n')) d.append(creer('p', { className: PUCE.test(l) ? 'puce' : '', textContent: l.replace(PUCE, '') }));
-        if (signature(c)) d.dataset.cccCmsBulle = signature(c);
         if (modifier) d.append(bouton(CRAYON, '', 'Modifier le commentaire CMS', modifier));
         return d;
     }
