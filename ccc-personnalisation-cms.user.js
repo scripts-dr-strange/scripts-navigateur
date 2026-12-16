@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.10.0
+// @version      1.10.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -55,8 +55,8 @@
             input:not([type="checkbox"]):not([type="radio"]), .chosen-container .chosen-single, .chosen-container .chosen-choices, .form-image-choose, .report-notation, .report-centering-wrapper) { border-radius: ${ARRONDI} !important; }
         :where(fieldset, form.form) { border-radius: ${ARRONDI_BLOC} !important; }
         .new-navbar .btn { border-radius: 0 !important; }
-        /* Facture Pennylane : masquée d'office, affichée une fois le compte reconnu super admin */
-        html:not(.ccc-cms-super-admin) a[href*="/orders/invoices/"] { display: none !important; }
+        /* Factures (Pennylane et CMS) : masquées d'office, affichées une fois le compte reconnu super admin */
+        html:not(.ccc-cms-super-admin) :is(a[href*="/orders/invoices/"], a[href*="/documents/orders/"][href*="/invoice"]) { display: none !important; }
         /* Menus et listes déroulantes : le bas seulement, le haut reste collé à ce qui les ouvre */
         .chosen-container.chosen-with-drop .chosen-single, .chosen-container.chosen-with-drop .chosen-choices { border-radius: ${ARRONDI} ${ARRONDI} 0 0 !important; }
         .dropdown-menu, .chosen-container .chosen-drop, .chosen-container .chosen-results { border-radius: 0 0 ${ARRONDI} ${ARRONDI} !important; }
