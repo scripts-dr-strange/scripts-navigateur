@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.40.0
+// @version      1.41.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -43,8 +43,28 @@
   const FLAG = 'flag:';
   const FALLBACK_LANG = 7; // Japonais, si la page ne propose pas la langue par défaut
 
-  const settings = () => Object.assign({}, DEFAULTS, GM_getValue('settings', {}));
-  const saveSettings = (patch) => GM_setValue('settings', Object.assign(settings(), patch));
+  const rawSettings = () => Object.assign({}, DEFAULTS, GM_getValue('settings', {}));
+  const saveSettings = (patch) => GM_setValue('settings', Object.assign(rawSettings(), patch));
+  // Règles par défaut propres à un jeu (langues multiples + état minimum) : elles priment sur le réglage global
+  const gameOfPage = () => location.pathname.split('/')[2] || '';
+  const gameRules = (game) => (rawSettings().games || {})[game] || null;
+  function saveGameRules(game, rules) {
+    const games = Object.assign({}, rawSettings().games);
+    if (rules) games[game] = rules; else delete games[game];
+    saveSettings({ games });
+  }
+  function settings() {
+    const s = rawSettings();
+    const o = (s.games || {})[gameOfPage()];
+    if (o) {
+      if (Array.isArray(o.langs)) s.lang = o.langs.join(',');
+      if (o.cond != null) s.cond = o.cond;
+    }
+    return s;
+  }
+  // Langues sous forme de liste d'identifiants / de paramètre d'URL ("2,7"), '' = toutes
+  const langList = (v) => String(v || '').split(',').map(Number).filter(Boolean);
+  const langStr = (v) => langList(v).join(',');
 
   // ---------- Filtres ----------
   // Les noms de paramètres diffèrent entre fiche produit et page vendeur.
@@ -84,14 +104,14 @@
   function fallbackLanguage() {
     const p = pageType();
     const s = settings();
-    if (!p || !s.auto || samePage || !Number(s.lang)) return false;
+    if (!p || !s.auto || samePage || !langStr(s.lang)) return false;
     const url = new URL(location.href);
-    if (url.searchParams.get(p.lang) !== String(s.lang)) return false;
+    if (langStr(url.searchParams.get(p.lang)) !== langStr(s.lang)) return false;
     const choices = p.type === 'product'
       ? [...document.querySelectorAll('#FilterForm input[name^="language["]')].map((i) => Number(i.value))
       : [...document.querySelectorAll('select[name="idLanguages[]"] option')].map((o) => Number(o.value));
     const offered = choices.filter(Boolean); // 0 = "Toutes"
-    if (!offered.length || offered.includes(Number(s.lang))) return false;
+    if (!offered.length || langList(s.lang).some((l) => offered.includes(l))) return false;
     if (offered.includes(FALLBACK_LANG)) {
       url.searchParams.set(p.lang, FALLBACK_LANG);
       return redirect(url);
@@ -116,7 +136,7 @@
     const url = new URL(location.href);
     let changed = false;
     const noLang = ourRedirect && ourRedirect.noLang; // ne pas remettre une langue que la page ne propose pas
-    if (!noLang && Number(s.lang) && !url.searchParams.has(p.lang)) { url.searchParams.set(p.lang, s.lang); changed = true; }
+    if (!noLang && langStr(s.lang) && !url.searchParams.has(p.lang)) { url.searchParams.set(p.lang, langStr(s.lang)); changed = true; }
     if (Number(s.cond) && Number(s.cond) < 7 && !url.searchParams.has(p.cond)) { url.searchParams.set(p.cond, s.cond); changed = true; }
     return changed && redirect(url);
   }
@@ -276,6 +296,8 @@
     .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
     .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
     .cmf-paused h2{margin:0 0 2px;font-size:20px}
+    .cmf-rules{margin:8px 0;padding:4px 10px;border:1px solid #ccd5e0;border-radius:6px;background:#f7f9fc;font-size:12px}.cmf-rules summary{cursor:pointer;font-weight:600}
+    .cmf-rules p{margin:6px 0;color:#666}.cmf-rule-langs{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:6px}.cmf-rule-lang{display:inline-flex;align-items:center;gap:4px}.cmf-rule-row{display:flex;gap:10px;align-items:center;margin-bottom:4px}
     .cmf-paused .cmf-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
     .cmf-paused .cmf-card a{gap:6px;padding:6px 20px 6px 6px}
     .cmf-paused .cmf-card strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.25}
@@ -688,7 +710,7 @@
     const q = new URL(location.href).searchParams;
     const cond = Number(s.cond) && Number(s.cond) < 7 ? String(s.cond) : '';
     return !samePage && (q.get('minCondition') || '') === cond &&
-      [Number(s.lang) ? String(s.lang) : '', String(FALLBACK_LANG), ''].includes(q.get('language') || '');
+      [langStr(s.lang), String(FALLBACK_LANG), ''].includes(q.get('language') || '');
   }
 
   // Ce qui a changé depuis la dernière visite : affiché pendant cette visite seulement
@@ -1238,7 +1260,7 @@
     const stopped = everything.filter((f) => f.paused);
     const zones = zonesOf(game);
     const auto = settings().autoCheck;
-    const sig = JSON.stringify([everything, zones, homeStatus, auto, wantStatus, wantBusy, [...wizSel], wizSig(), wizMode, [...wizExtraOff], [...wizCondOff], wizLastAt(game)]);
+    const sig = JSON.stringify([everything, zones, homeStatus, auto, wantStatus, wantBusy, [...wizSel], wizSig(), wizMode, [...wizExtraOff], [...wizCondOff], wizLastAt(game), rawSettings().games || {}, rulesOpen, rawSettings().lang, rawSettings().cond]);
     let box = main.querySelector('.cmf-home');
     if (box && box.dataset.sig === sig) return;
     if (!box) {
@@ -1316,7 +1338,40 @@
     left.prepend(head); // les deux colonnes démarrent à la même hauteur
     const wizard = renderWizard(game);
     if (wizard) box.append(wizard);
+    box.append(rulesZone(game));
     box.append(el('div', { className: 'cmf-cols' }, left, side));
+  }
+
+  // Règles par défaut du jeu : langues tolérées + état minimum (priment sur le réglage global)
+  let rulesOpen = false;
+  function rulesZone(game) {
+    const own = gameRules(game);
+    const g = rawSettings();
+    const langs = own && Array.isArray(own.langs) ? own.langs : langList(g.lang);
+    const cond = own && own.cond != null ? own.cond : Number(g.cond) || 0;
+    const names = langs.map((l) => LANGS[l]).filter(Boolean).join(', ') || 'Toutes langues';
+    const det = el('details', { className: 'cmf-rules' });
+    det.open = rulesOpen;
+    det.addEventListener('toggle', () => { rulesOpen = det.open; });
+    det.append(el('summary', { textContent: `Règles par défaut - ${game} : ${names} - ${cond && cond < 7 ? `${CONDS[cond]} minimum` : 'tous états'}${own ? '' : ' (réglage global)'}` }));
+    const boxes = Object.entries(LANGS).filter(([id]) => Number(id)).map(([id, label]) => {
+      const c = el('input', { type: 'checkbox', checked: langs.includes(Number(id)), value: id });
+      return el('label', { className: 'cmf-rule-lang' }, c, label);
+    });
+    const condSel = select(CONDS, cond);
+    const save = () => {
+      const picked = boxes.map((b) => b.firstChild).filter((c) => c.checked).map((c) => Number(c.value));
+      saveGameRules(game, { langs: picked, cond: Number(condSel.value) });
+      renderAll();
+    };
+    boxes.forEach((b) => b.firstChild.addEventListener('change', save));
+    condSel.addEventListener('change', save);
+    det.append(
+      el('p', { textContent: 'Appliquées aux filtres à l\'arrivée sur une carte, à la vérification des nouveautés, aux recherches vendeur et au Shopping Wizard. Aucune langue cochée = toutes.' }),
+      el('div', { className: 'cmf-rule-langs' }, ...boxes),
+      el('div', { className: 'cmf-rule-row' }, el('label', {}, 'État minimum ', condSel),
+        ...(own ? [button('Revenir au réglage global', () => { saveGameRules(game, null); renderAll(); })] : [])));
+    return det;
   }
 
   // ---------- Nouvelles offres ----------
@@ -1345,14 +1400,14 @@
   async function fetchFiltered(f, condOverride) {
     const s = settings();
     const url = new URL(`/${langPrefix()}${f.path}`, location.origin);
-    let lang = Number(s.lang);
+    let lang = langStr(s.lang);
     if (lang) url.searchParams.set('language', lang);
     const minCond = condOverride != null ? condOverride : Number(s.cond);
     if (minCond && minCond < 7) url.searchParams.set('minCondition', minCond);
     let doc = await fetchOffers(url);
     const offered = [...doc.querySelectorAll('#FilterForm input[name^="language["]')].map((i) => Number(i.value));
-    if (lang && offered.length && !offered.includes(lang)) {
-      lang = offered.includes(FALLBACK_LANG) ? FALLBACK_LANG : 0;
+    if (lang && offered.length && !langList(lang).some((l) => offered.includes(l))) {
+      lang = offered.includes(FALLBACK_LANG) ? String(FALLBACK_LANG) : '';
       if (lang) url.searchParams.set('language', lang); else url.searchParams.delete('language');
       await pause(3000);
       doc = await fetchOffers(url);
@@ -1381,7 +1436,7 @@
       seenMaxId: fav.seenMaxId || maxOf(...ids),
       checkedMaxId: maxOf(...ids),
       checkedAt: Date.now(),
-      filters: [CONDS[url.searchParams.get('minCondition')], LANGS[lang || 0]].filter(Boolean).join(' '),
+      filters: [CONDS[url.searchParams.get('minCondition')], langList(lang).map((l) => LANGS[l]).filter(Boolean).join(' / ') || LANGS[0]].filter(Boolean).join(' '),
     });
   }
 
@@ -1631,7 +1686,7 @@
     const seller = sellerFromPage();
     const game = location.pathname.split('/')[2];
     const path = block.suggestions.paths.get(name);
-    const filters = path ? favFilters({ path }) : { lang: 0, cond: 0 };
+    const filters = path ? favFilters({ path }) : { lang: '', cond: 0 };
     const url = sellerUrl(seller, game, { name: baseName(name), lang: filters.lang, cond: 0 });
     const doc = await fetchSellerPage(url);
     let rows = [...doc.querySelectorAll('.article-row')].filter((r) => r.querySelector('form [name^="idArticle["]'));
@@ -2173,7 +2228,11 @@
       el('div', { className: 'cmf-line' },
         el('label', {}, 'Langue', lang),
         el('label', {}, 'État minimum', cond),
-        button('Appliquer et mémoriser', () => { saveSettings({ lang: Number(lang.value), cond: Number(cond.value) }); goTo(lang.value, cond.value); }, 'cmf-primary'),
+        button('Appliquer et mémoriser', () => {
+          if (gameRules(gameOfPage())) saveGameRules(gameOfPage(), { langs: Number(lang.value) ? [Number(lang.value)] : [], cond: Number(cond.value) });
+          else saveSettings({ lang: Number(lang.value), cond: Number(cond.value) });
+          goTo(lang.value, cond.value);
+        }, 'cmf-primary'),
         button('Juste cette page', () => goTo(lang.value, cond.value)),
         button('Sans filtre', () => goTo(0, 0)),
         checkbox('Filtres auto', s.auto, (v) => saveSettings({ auto: v })),
@@ -2310,8 +2369,8 @@
   function favFilters(f) {
     const snap = GM_getValue(SNAP + f.path, null);
     const s = settings();
-    const q = new URLSearchParams(snap ? snap.sig : `language=${s.lang}&minCondition=${s.cond}`);
-    return { lang: Number(q.get('language')) || 0, cond: Number(q.get('minCondition')) || 0 };
+    const q = new URLSearchParams(snap ? snap.sig : `language=${langStr(s.lang)}&minCondition=${s.cond}`);
+    return { lang: langStr(q.get('language')), cond: Number(q.get('minCondition')) || 0 };
   }
 
   function sellerUrl(seller, game, query) {
@@ -2407,7 +2466,7 @@
     // Toutes les langues suivies et l'état le moins exigeant dans la même requête
     const wanted = new Map(list.map((f) => [f.path, favFilters(f)]));
     const all = [...wanted.values()];
-    const langs = all.some((w) => !w.lang) ? '' : [...new Set(all.map((w) => w.lang))].sort((a, b) => a - b).join(',');
+    const langs = all.some((w) => !w.lang) ? '' : [...new Set(all.flatMap((w) => langList(w.lang)))].sort((a, b) => a - b).join(',');
     const cond = all.some((w) => !w.cond || w.cond >= 7) ? 0 : Math.max(...all.map((w) => w.cond));
     const urlFor = (name, page) => sellerUrl(seller, game, { name, lang: langs, cond, page });
     const result = { v: 2, at: Date.now(), total: list.length, found: [], unsure: [], complete: false, requests: 0 };
