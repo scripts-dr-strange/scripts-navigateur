@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.8.1
+// @version      1.9.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -1163,11 +1163,21 @@
         specificite: signe => trait(`M120 24H42a16 16 0 0 0-16 16V214a16 16 0 0 0 16 16H${signe ? 130 : '158a16 16 0 0 0 16-16V124'}`) + (signe ? logoIcone(86, 138, 84) : logoIcone(98, 146, 100)) + '<path class="f" d="M184 8C188 42 196 50 230 56C196 62 188 70 184 104C180 70 172 62 138 56C172 50 180 42 184 8Z"/>',
         traitement: signe => rond(120, 138, 92) + trait('M92 11H148M120 11V44M196 48L210 62') + (signe ? logoIcone(100, 130, 86) : logoIcone(116, 138, 100)),
         aide: signe => trait('M122 46H30a18 18 0 0 0-18 18V170a18 18 0 0 0 18 18H46V228L92 188H178a18 18 0 0 0 18-18V132') + (signe ? logoIcone(80, 118, 82) : logoIcone(94, 117, 88)) + trait('M160 40a30 30 0 1 1 42 28c-9 5-12 9-12 20M190 112h.01', 18),
+        produit: signe => trait('M34 72H206a10 10 0 0 1 10 9L228 214a15 15 0 0 1-15 16H27a15 15 0 0 1-15-16L24 81a10 10 0 0 1 10-9ZM78 104V52a42 42 0 0 1 84 0V104') + (signe ? logoIcone(88, 156, 78) : logoIcone(118, 162, 88)),
+        categorie: signe => trait('M28 30H88a14 14 0 0 1 11 5L117 58H212a18 18 0 0 1 18 18V192a18 18 0 0 1-18 18H28a18 18 0 0 1-18-18V48a18 18 0 0 1 18-18Z') + (signe ? logoIcone(84, 133, 92) : logoIcone(118, 134, 104)),
+        livraison: signe => trait('M34 186H24a14 14 0 0 1-14-14V50a14 14 0 0 1 14-14H140a14 14 0 0 1 14 14V186H90M154 82H190a14 14 0 0 1 12 7L228 130a14 14 0 0 1 2 8V172a14 14 0 0 1-14 14H212') + rond(62, 190, 24) + rond(184, 190, 24) + logoIcone(80, 102, 84),
+        paiement: signe => trait('M28 36H212a18 18 0 0 1 18 18V186a18 18 0 0 1-18 18H28a18 18 0 0 1-18-18V54a18 18 0 0 1 18-18Z') + trait('M22 80H218', 24) + (signe ? logoIcone(74, 146, 76) : logoIcone(74, 146, 76) + trait('M148 162H190')),
+        taxe: signe => trait('M34 28a18 18 0 0 1 18-18H188a18 18 0 0 1 18 18V228L177 210L149 228L120 210L91 228L63 210L34 228Z') + trait('M55 38H85M70 38V78M99 38L115 78L131 38M145 78L162 38L179 78M151 66H173', 12) + (signe ? logoIcone(92, 144, 84) : logoIcone(118, 146, 92)),
+        zone: signe => trait('M120 230C76 184 34 148 34 96a86 86 0 0 1 172 0C206 148 164 184 120 230Z') + (signe ? logoIcone(112, 94, 92) : logoIcone(116, 98, 104)),
+        devise: signe => rond(88, 152, 78) + trait('M226 32a36 37 0 1 0 0 56M150 51H206M150 70H200', 14) + (signe ? logoIcone(76, 148, 80) : logoIcone(85, 152, 92)),
+        inventaire: signe => trait('M84 32H48a18 18 0 0 0-18 18V212a18 18 0 0 0 18 18H192a18 18 0 0 0 18-18V50a18 18 0 0 0-18-18H156M94 10H146a10 10 0 0 1 10 10V44a10 10 0 0 1-10 10H94a10 10 0 0 1-10-10V20a10 10 0 0 1 10-10Z') + (signe ? logoIcone(90, 136, 90) : logoIcone(117, 142, 106)),
+        message: signe => trait('M60 74L172 14a9 9 0 0 1 14 8V178a9 9 0 0 1-14 8L60 138H28a18 18 0 0 1-18-18V92a18 18 0 0 1 18-18ZM52 138L66 212a14 14 0 0 0 14 12H88a12 12 0 0 0 12-14L90 151M212 76a34 34 0 0 1 0 48') + logoIcone(126, 102, 78),
     };
     const SIGNES = {
         modifier: { dessin: 'M-17-47h34v14h-34ZM-17-18h34v50L0 58L-17 32Z', contour: 'M-17-47h34v79L0 58L-17 32Z', place: 'translate(183 183) rotate(45)' },
         ajouter: { dessin: 'M176 132h16v36h36v16h-36v36h-16v-36h-36v-16h36Z' },
         importer: { dessin: 'M176 128h16v48h26L184 224L150 176h26Z' },
+        configurer: { dessin: 'M217.0 175.8L231.4 176.5L231.4 191.5L217.0 192.2L213.1 201.5L222.8 212.2L212.2 222.8L201.5 213.1L192.2 217.0L191.5 231.4L176.5 231.4L175.8 217.0L166.5 213.1L155.8 222.8L145.2 212.2L154.9 201.5L151.0 192.2L136.6 191.5L136.6 176.5L151.0 175.8L154.9 166.5L145.2 155.8L155.8 145.2L166.5 154.9L175.8 151.0L176.5 136.6L191.5 136.6L192.2 151.0L201.5 154.9L212.2 145.2L222.8 155.8L213.1 166.5ZM202 184a18 18 0 1 0-36 0a18 18 0 1 0 36 0Z', contour: 'M217.0 175.8L231.4 176.5L231.4 191.5L217.0 192.2L213.1 201.5L222.8 212.2L212.2 222.8L201.5 213.1L192.2 217.0L191.5 231.4L176.5 231.4L175.8 217.0L166.5 213.1L155.8 222.8L145.2 212.2L154.9 201.5L151.0 192.2L136.6 191.5L136.6 176.5L151.0 175.8L154.9 166.5L145.2 155.8L155.8 145.2L166.5 154.9L175.8 151.0L176.5 136.6L191.5 136.6L192.2 151.0L201.5 154.9L212.2 145.2L222.8 155.8L213.1 166.5Z' },
     };
 
     function dessinerIcone(objet, signe) {
@@ -1186,6 +1196,15 @@
         [/^\/admin\/ecommerce\/customers\/groups(\/|$)/, 'groupe'],
         [/^\/admin\/ecommerce\/customers$/, 'clients'],
         [/^\/admin\/ecommerce\/customers\//, 'client'],
+        [/^\/admin\/ecommerce\/products\/categories(\/|$)/, 'categorie'],
+        [/^\/admin\/ecommerce\/products(\/|$)/, 'produit'],
+        [/^\/admin\/ecommerce\/shipping-methods(\/|$)/, 'livraison'],
+        [/^\/admin\/ecommerce\/payments(\/|$)/, 'paiement'],
+        [/^\/admin\/ecommerce\/taxes(\/|$)/, 'taxe'],
+        [/^\/admin\/ecommerce\/zones(\/|$)/, 'zone'],
+        [/^\/admin\/ecommerce\/(?:currencies|exchange-rates)(\/|$)/, 'devise'],
+        [/^\/admin\/ecommerce\/stocks(\/|$)/, 'inventaire'],
+        [/^\/admin\/flashinfo(\/|$)/, 'message'],
         [/^\/admin\/games\/languages(\/|$)/, 'langue'],
         [/^\/admin\/games\/specificities\//, 'specificite'],
         [/^\/admin\/games\/processings\//, 'traitement'],
@@ -1198,7 +1217,7 @@
 
     function iconeObjet() {
         const objet = PAGES_OBJETS.find(([page]) => page.test(chemin))?.[1];
-        const signe = /\/edit(\/|$)/.test(chemin) ? 'modifier' : /\/create$/.test(chemin) ? 'ajouter' : /\/import$/.test(chemin) ? 'importer' : '';
+        const signe = /\/edit(\/|$)/.test(chemin) ? 'modifier' : /\/(create|add)(\/|$)/.test(chemin) ? 'ajouter' : /\/import$/.test(chemin) ? 'importer' : /\/configuration$/.test(chemin) ? 'configurer' : '';
         return objet && dessinerIcone(objet, signe);
     }
 
