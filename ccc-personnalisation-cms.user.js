@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.8.0
+// @version      1.8.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -1155,10 +1155,10 @@
         clients: () => `<g style="--e:13px">${rond(54, 76, 27)}${trait('M8 182V168a44 44 0 0 1 44-44h4a44 44 0 0 1 44 44v14a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9Z')}</g>${logoIcone(53, 161, 44)}${[76, 120, 164].map(y => trait(`M133 ${y}h.01M168 ${y}h62`, 19)).join('')}`,
         client: signe => rond(120, 54, 43) + trait('M26 218V196a70 70 0 0 1 70-70h48a70 70 0 0 1 70 70v22a13 13 0 0 1-13 13H39a13 13 0 0 1-13-13Z') + (signe ? logoIcone(86, 181, 66) : logoIcone(120, 180, 70)),
         groupe: signe => rond(92, 62, 38) + trait('M10 214V194a62 62 0 0 1 62-62h40a62 62 0 0 1 62 62v20a12 12 0 0 1-12 12H22a12 12 0 0 1-12-12Z') + logoIcone(signe ? 74 : 91, 182, 62) + trait('M157 26a38 38 0 0 1 0 72M194 137a62 62 0 0 1 36 57v20a12 12 0 0 1-12 12h-12'),
-        jeu: signe => trait('M84 34a16 16 0 0 1 16-16H202a16 16 0 0 1 16 16V168a16 16 0 0 1-14 16') + trait('M38 56H148a16 16 0 0 1 16 16V216a16 16 0 0 1-16 16H38a16 16 0 0 1-16-16V72a16 16 0 0 1 16-16Z') + (signe ? logoIcone(82, 128, 84) : logoIcone(92, 144, 98)),
+        jeu: signe => trait('M46 10H194a18 18 0 0 1 18 18V212a18 18 0 0 1-18 18H46a18 18 0 0 1-18-18V28a18 18 0 0 1 18-18Z') + trait('M52 38H84M68 38V78M136 46a19 20 0 1 0 0 25M186 46a19 20 0 1 0 1 24V60H174', 12) + (signe ? logoIcone(90, 150, 88) : logoIcone(118, 158, 106)),
         bloc: signe => trait('M20 22H220a10 10 0 0 1 10 10V68a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10V32a10 10 0 0 1 10-10ZM24 78V206a14 14 0 0 0 14 14H202a14 14 0 0 0 14-14V78') + (signe ? logoIcone(86, 144, 84) : logoIcone(119, 149, 96)),
         extension: signe => trait('M48 14L66 26L84 14L102 26L120 14L138 26L156 14L174 26L192 14V226L174 214L156 226L138 214L120 226L102 214L84 226L66 214L48 226ZM48 54H192') + (signe ? logoIcone(102, 118, 84) : logoIcone(119, 132, 104)),
-        code: () => logoIcone(119, 58, 108) + [[28, 15], [58, 9], [86, 20], [118, 9], [146, 15], [180, 9], [210, 17]].map(([x, e]) => `<path class="a" style="stroke-width:${e}px;stroke-linecap:butt" d="M${x} 138V232"/>`).join(''),
+        code: signe => trait('M28 10H212a18 18 0 0 1 18 18V96a18 18 0 0 1-18 18H28a18 18 0 0 1-18-18V28a18 18 0 0 1 18-18Z') + trait('M38 88L58 38L78 88M45 73H71M104 38V88H123a14 14 0 0 0 0-27H104H120a11.5 11.5 0 0 0 0-23ZM203 47a23 25 0 1 0 0 32', 13) + (signe ? logoIcone(78, 184, 100) : logoIcone(118, 184, 100)),
         langue: () => trait('M34 12V230M34 24H212a10 10 0 0 1 8 16L192 88L220 138a10 10 0 0 1-8 16H34') + logoIcone(106, 89, 86),
         specificite: signe => trait(`M120 24H42a16 16 0 0 0-16 16V214a16 16 0 0 0 16 16H${signe ? 130 : '158a16 16 0 0 0 16-16V124'}`) + (signe ? logoIcone(86, 138, 84) : logoIcone(98, 146, 100)) + '<path class="f" d="M184 8C188 42 196 50 230 56C196 62 188 70 184 104C180 70 172 62 138 56C172 50 180 42 184 8Z"/>',
         traitement: signe => rond(120, 138, 92) + trait('M92 11H148M120 11V44M196 48L210 62') + (signe ? logoIcone(100, 130, 86) : logoIcone(116, 138, 100)),
