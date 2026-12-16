@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.41.0
+// @version      1.42.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -296,6 +296,8 @@
     .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
     .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
     .cmf-paused h2{margin:0 0 2px;font-size:20px}
+    .article-row.cmf-xhide{display:none!important}
+    .cmf-extras{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:4px;font-size:12px}.cmf-extras label{display:inline-flex;align-items:center;gap:4px}
     .cmf-rules{margin:8px 0;padding:4px 10px;border:1px solid #ccd5e0;border-radius:6px;background:#f7f9fc;font-size:12px}.cmf-rules summary{cursor:pointer;font-weight:600}
     .cmf-rules p{margin:6px 0;color:#666}.cmf-rule-langs{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:6px}.cmf-rule-lang{display:inline-flex;align-items:center;gap:4px}.cmf-rule-row{display:flex;gap:10px;align-items:center;margin-bottom:4px}
     .cmf-paused .cmf-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -2239,6 +2241,7 @@
         checkbox('Aller au listing', s.scroll, (v) => saveSettings({ scroll: v })),
         button('Exporter', exportData),
         button('Importer', importData)),
+      el('div', { className: 'cmf-extras' }),
       el('div', { className: 'cmf-missing' }));
     if (table) table.before(bar); else anchor.prepend(bar);
     if (s.scroll && !samePage) {
@@ -2734,8 +2737,39 @@
     box.append(body);
   }
 
+  // Filtre d'extras (1st Edition, Reverse Holo...) : coché = seules les annonces qui les portent restent visibles
+  const NO_EXTRA = '__none';
+  const extraSel = () => { try { return new Set(JSON.parse(store.get('cmf-extra-filter') || '[]')); } catch (e) { return new Set(); } };
+  const rowExtras = (row) => [...row.querySelectorAll('.product-attributes > span.icon')].slice(1).map(iconLabel).filter(Boolean);
+  function renderExtraFilter() {
+    const box = document.querySelector('.cmf-extras');
+    if (!box) return;
+    const rows = [...document.querySelectorAll('.article-row:not(.cmf-ghost)')];
+    const names = [...new Set(rows.flatMap(rowExtras))].sort();
+    const sel = extraSel();
+    const sig = JSON.stringify([names, [...sel]]);
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      const save = () => { store.set('cmf-extra-filter', JSON.stringify([...sel])); renderAll(); };
+      const toggle = (key, on) => {
+        if (on) { if (key === NO_EXTRA) sel.clear(); else sel.delete(NO_EXTRA); sel.add(key); } else sel.delete(key);
+        save();
+      };
+      const items = [...names, NO_EXTRA].map((n) => checkbox(n === NO_EXTRA ? 'Sans extra' : n, sel.has(n), (v) => toggle(n, v)));
+      [...sel].filter((n) => n !== NO_EXTRA && !names.includes(n)).forEach((n) => items.unshift(checkbox(n, true, (v) => toggle(n, v))));
+      box.replaceChildren(el('strong', { textContent: 'Extras :' }), ...(names.length || sel.size ? items : [el('span', { textContent: 'aucun sur cette page' })]));
+    }
+    rows.forEach((r) => {
+      const ex = rowExtras(r);
+      const want = [...sel].filter((n) => n !== NO_EXTRA);
+      const ok = sel.has(NO_EXTRA) ? !ex.length : want.every((n) => ex.includes(n));
+      r.classList.toggle('cmf-xhide', !ok);
+    });
+  }
+
   function renderAll() {
     buildBar();
+    renderExtraFilter();
     if (document.readyState !== 'loading') renderProductExtras();
     const rows = [...document.querySelectorAll('.article-row:not(.cmf-ghost)')];
     const visibleIds = new Set(rows.map((r) => r.id.replace(/\D/g, '')));
