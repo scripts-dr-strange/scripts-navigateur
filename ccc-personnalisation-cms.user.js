@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.6.6
+// @version      1.7.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -101,6 +101,8 @@
         .ccc-cms-texte p.puce { padding-left: 1.1em; text-indent: -1.1em; }
         .ccc-cms-texte p.puce::before { content: '•'; display: inline-block; width: 1.1em; text-indent: 0; }
         .ccc-cms-texte.serie { margin: 0 0 18px; background: #e6f1f8; border-left: 5px solid #2f86b5; font-size: 14px; font-weight: 400; }
+        .ccc-cms-zone .ccc-cms-texte + .ccc-cms-texte { margin-top: 8px; }
+        .ccc-cms-texte.client > b { display: block; margin-bottom: 2px; font-size: 13px; }
         .ccc-cms-texte.serie > b { display: block; margin-bottom: 4px; }
 
         .ccc-cms-texte.serie:has(+ .ccc-cms-texte) { margin-bottom: 8px; }
@@ -261,7 +263,8 @@
     function garderCache(type, id, c) {
         const tout = GM_getValue(type, {});
         if (type === 'series' && !c) delete tout[id];
-        else tout[id] = type === 'clients' ? { ...(c || { texte: '' }), garde: Date.now() } : c;
+        // "proches" : clients ressemblants trouvés par le Sheets, gardés quand seul le commentaire change
+        else tout[id] = type === 'clients' ? { proches: tout[id]?.proches || [], ...(c || { texte: '' }), garde: Date.now() } : c;
         if (type === 'clients') for (const [k, v] of Object.entries(tout)) if (Date.now() - v.garde > JOURS_CACHE_CLIENT * 864e5) delete tout[k];
         GM_setValue(type, tout);
     }
@@ -291,10 +294,14 @@
         return etat.enCours ||= (async () => {
             try {
                 const client = emailClient();
-                const r = await appeler({ action: 'lire', clients: client ? [client] : [] });
+                const r = await appeler({ action: 'lire', clients: client ? [client] : [], client: client && ficheClient() });
                 GM_setValue('droits', { ...GM_getValue('droits', {}), [cleTexte(utilisateur())]: r.droits });
                 GM_setValue('series', r.series);
-                if (client) garderCache('clients', client, r.clients[client]);
+                if (client) {
+                    const proches = r.proches || [];
+                    for (const { email, nom, motif, ...c } of proches) garderCache('clients', email, c);
+                    garderCache('clients', client, { ...(r.clients[client] || { texte: '' }), proches: proches.map(({ email, nom, motif }) => ({ email, nom, motif })) });
+                }
                 etat.erreur = '';
             } catch (e) {
                 etat.erreur = e.message;
@@ -307,7 +314,7 @@
     async function enregistrer(type, id, texte, vu) {
         // Une relecture partie avant l'enregistrement ne doit pas réafficher l'ancien texte
         await etat.enCours;
-        const r = await appeler({ action: 'ecrire', type, id, texte: contenuUtile(type, texte), vu: vu || 0 });
+        const r = await appeler({ action: 'ecrire', type, id, texte: contenuUtile(type, texte), vu: vu || 0, ...type === 'clients' && id === emailClient() ? { client: ficheClient() } : {} });
         garderCache(type, id, r.commentaire);
         rendre();
         return r.commentaire;
@@ -524,6 +531,14 @@
     const blocClient = () => estCommande ? [...document.querySelectorAll('fieldset > h4')].find(h => /^(client|customer)$/i.test(texteDe(h)))?.parentElement : null;
     const emailClient = () => cleTexte(blocClient()?.querySelector('a[href^="mailto:"]')?.textContent) || null;
 
+    // Nom et adresses de la commande, pour retrouver un client commenté sous un autre compte
+    function ficheClient() {
+        const adresses = ['.shipping-address-form', '.billing-address-form'].map(f => ['street', 'complement', 'postcode', 'city'].map(n => document.querySelector(`${f} [name="address[${n}]"]`)?.getAttribute('value') || ''));
+        return { email: emailClient(), nom: texteDe(blocClient()?.querySelector('p')), adresses: adresses.filter(a => a.some(Boolean)) };
+    }
+
+    const MOTIFS = { 'les deux': 'Même nom et même adresse que', adresse: 'Même adresse que', nom: 'Même nom, autre adresse (à vérifier) :' };
+
     function rendreCommande() {
         const client = blocClient(), email = emailClient();
         const titre = `${texteDe(client?.querySelector('p'))} - ${email}`;
@@ -533,12 +548,18 @@
         if (form && email) {
             const c = lireCache('clients', email), editeur = peutEcrire('clients'), lu = !!c, configure = !!acces();
             // Aucun commentaire, ou réponse pas encore arrivée : rien n'est affiché
-            const contenu = () => c?.texte ? encadre('clients', c, '', editeur ? () => ouvrirEditeur('clients', email, titre) : null)
-                : !configure ? lienConfigurer()
-                    : !lu && etat.erreur ? creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur }) : null;
-            poser(form, ':scope > .ccc-cms-zone', JSON.stringify([c?.texte, c?.le, editeur, configure, lu || etat.erreur]), () => {
+            const proches = (c?.proches || []).map(p => ({ ...p, c: lireCache('clients', p.email) })).filter(p => p.c?.texte);
+            const modifier = (id, t) => editeur ? () => ouvrirEditeur('clients', id, t) : null;
+            const contenu = () => {
+                const blocs = [...c?.texte ? [encadre('clients', c, '', modifier(email, titre))] : [],
+                    ...proches.map(p => encadre('clients', p.c, `${MOTIFS[p.motif]} ${p.nom} (${p.email})`, modifier(p.email, `${p.nom} - ${p.email}`)))];
+                if (blocs.length) return blocs;
+                if (!configure) return [lienConfigurer()];
+                return !lu && etat.erreur ? [creer('span', { className: 'ccc-cms-info erreur', textContent: etat.erreur })] : [];
+            };
+            poser(form, ':scope > .ccc-cms-zone', JSON.stringify([c?.texte, c?.le, proches.map(p => [p.email, p.motif, p.c.texte, p.c.le]), editeur, configure, lu || etat.erreur]), () => {
                 const x = contenu();
-                return x && creer('div', { className: 'ccc-cms-zone' }, creer('strong', { textContent: 'Commentaire CMS' }), x);
+                return x.length ? creer('div', { className: 'ccc-cms-zone' }, creer('strong', { textContent: 'Commentaire CMS' }), ...x) : null;
             }, e => form.append(e));
         }
 
