@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.9.0
+// @version      1.10.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -55,6 +55,8 @@
             input:not([type="checkbox"]):not([type="radio"]), .chosen-container .chosen-single, .chosen-container .chosen-choices, .form-image-choose, .report-notation, .report-centering-wrapper) { border-radius: ${ARRONDI} !important; }
         :where(fieldset, form.form) { border-radius: ${ARRONDI_BLOC} !important; }
         .new-navbar .btn { border-radius: 0 !important; }
+        /* Facture Pennylane : masquée d'office, affichée une fois le compte reconnu super admin */
+        html:not(.ccc-cms-super-admin) a[href*="/orders/invoices/"] { display: none !important; }
         /* Menus et listes déroulantes : le bas seulement, le haut reste collé à ce qui les ouvre */
         .chosen-container.chosen-with-drop .chosen-single, .chosen-container.chosen-with-drop .chosen-choices { border-radius: ${ARRONDI} ${ARRONDI} 0 0 !important; }
         .dropdown-menu, .chosen-container .chosen-drop, .chosen-container .chosen-results { border-radius: 0 0 ${ARRONDI} ${ARRONDI} !important; }
@@ -254,7 +256,7 @@
     // Le Google Sheets fait foi. Une copie par Mac permet un affichage immédiat, puis est rafraîchie.
     const utilisateur = () => texteDe(document.querySelector('.new-navbar .navbar-text.pull-right')).replace(/^(bonjour|hello)\s+/i, '');
     const acces = () => GM_getValue('acces', null);
-    // Droits lus dans l'onglet "Autorisations" du Sheets, par type de commentaire
+    // Droits lus dans les onglets "Autorisations" et "Super admin" du Sheets
     const peutEcrire = type => !!acces() && GM_getValue('droits', {})[cleTexte(utilisateur())]?.[type] === true;
     const etat = { erreur: '', lu: 0, enCours: null };
 
@@ -1288,7 +1290,7 @@
     const isoler = f => { try { f(); } catch (e) { console.error('[CCC personnalisation]', e); } };
 
     function rendre() {
-        if (estCommande) { isoler(titrerOnglet); isoler(rendreCommande); }
+        if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); }
         else if (extId || blocId) isoler(rendreFiche);
         else if (jeuId) isoler(rendreListeExtensions);
     }
