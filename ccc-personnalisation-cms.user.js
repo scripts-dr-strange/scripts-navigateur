@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.10.2
+// @version      1.10.3
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -32,7 +32,6 @@
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
     const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
-    const RETARDS_VALABLES_MS = 60 * 60000;   // commandes en retard : nouvelle vérification au-delà de ce délai
     const JOURS_MASQUEE = 50;           // une commande en retard masquée ne revient pas avant ce délai
     const LECTURES_PARALLELES = 6;      // commandes lues en même temps
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
@@ -816,7 +815,8 @@
 
     async function verifierRetards(force) {
         const enregistre = GM_getValue('retards', null);
-        if (retards.enCours || (!force && enregistre && Date.now() - enregistre.le < RETARDS_VALABLES_MS && enregistre.jour === jourLocal(new Date()))) return;
+        // Une seule vérification automatique par jour, à la première ouverture de la liste. Ensuite : bouton "Actualiser"
+        if (retards.enCours || (!force && enregistre?.jour === jourLocal(new Date()))) return;
         // Un seul onglet travaille à la fois
         if (Date.now() - GM_getValue('retardsVerrou', 0) < 20000) {
             retards.message = 'Vérification en cours dans un autre onglet...';
