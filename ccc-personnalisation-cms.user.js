@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.14.0
+// @version      1.15.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -34,7 +34,8 @@
     const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
     const JOURS_MASQUEE = 50;           // une commande en retard masquée ne revient pas avant ce délai
     const SCAN_AU_DELA_DE = 500;   // valeur déclarée, en € : scans inclus au-delà
-    const INDICATEUR_MS = 1000;   // durée du rappel "Mettre l'indicateur Scan"
+    const TEXTE_MIN_PX = 12;   // taille minimale du texte du tableau des cartes, à l'écran
+    const INDICATEUR_MS = 2000;   // durée du rappel "Mettre l'indicateur Scan"
     const LECTURES_PARALLELES = 6;      // commandes lues en même temps
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
 
@@ -157,7 +158,7 @@
         /* Rappel de l'indicateur en mousse, à l'enregistrement d'une notation */
         .ccc-cms-indicateur { position: fixed; z-index: 99999; padding: 16px 18px 13px; white-space: nowrap; border-radius: ${ARRONDI_BLOC}; background: #fff; box-shadow: 0 8px 30px #0007; color: #222; font-size: 15px; font-weight: 700; line-height: 1.25; text-align: center; pointer-events: none; animation: ccc-cms-indicateur ${INDICATEUR_MS}ms ease-out both; }
         .ccc-cms-indicateur i { display: block; width: 24px; height: 120px; margin: 0 auto 12px; border-radius: 3px; background: #ff5a5a; }
-        @keyframes ccc-cms-indicateur { 0% { opacity: 0; transform: scale(.85); } 10%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+        @keyframes ccc-cms-indicateur { 0% { opacity: 0; transform: scale(.85); } 5%, 94% { opacity: 1; transform: none; } 100% { opacity: 0; } }
         /* Garantie : en CSS seul, sans texte ajouté dans la case, que d'autres scripts lisent pour le prix */
         td[data-ccc-cms-garantie] { position: relative; }
         td[data-ccc-cms-garantie]::after { content: attr(data-ccc-cms-garantie); position: absolute; left: 5px; top: calc(50% + 8px); padding: 0 5px; border-radius: 7px; background: #2e9e5b; color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; white-space: nowrap; pointer-events: none; }
@@ -651,6 +652,31 @@
         rendreNotation();
     }
 
+    // ---- Tableau des cartes à la taille de l'écran ----
+    // Réduit juste ce qu'il faut pour que chaque carte tienne sur une ligne, quel que soit le zoom de Chrome (150 % pour le GradeReport).
+    // Le texte ne descend pas sous TEXTE_MIN_PX à l'écran, sauf si c'est le seul moyen de ne pas dépasser du cadre
+    const ajustes = new WeakMap();
+    function ajusterTableau() {
+        const t = document.querySelector('table tr .card-number')?.closest('table'), cadre = t?.parentElement;
+        if (!cadre?.clientWidth) return;
+        const c = getComputedStyle(cadre), utile = cadre.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+        const zoomChrome = Math.max(0.5, Math.min(3, outerWidth / innerWidth || 1));
+        const cle = [utile, zoomChrome.toFixed(2), t.textContent.length, t.querySelectorAll('.btn').length, document.fonts.status].join('|');
+        if (ajustes.get(t) === cle) return;
+        ajustes.set(t, cle);
+        // Largeur nécessaire sans aucun retour à la ligne
+        Object.assign(t.style, { zoom: '', maxWidth: 'none', width: 'max-content' });
+        const voulue = t.offsetWidth, texte = parseFloat(getComputedStyle(t.tBodies[0]?.rows[0]?.cells[0] || t).fontSize);
+        Object.assign(t.style, { maxWidth: '', width: '' });
+        let zoom = Math.min(1, Math.max(utile / voulue, TEXTE_MIN_PX / (texte * zoomChrome)));
+        for (let i = 0; i < 5; i++) {
+            t.style.zoom = zoom < 1 ? zoom.toFixed(4) : '';
+            const largeur = t.getBoundingClientRect().width;
+            if (largeur <= utile + 1) break;
+            zoom *= utile / largeur;
+        }
+    }
+
     // ---- Cartes à scanner : valeur déclarée de plus de 500 €, ou "Option : Scans" sur une ligne sous la carte ----
     const eurosDe = td => { const m = texteDe(td).replace(/\s/g, '').match(/^(\d+(?:[.,]\d+)?)€$/); return m ? +m[1].replace(',', '.') : 0; };
 
@@ -682,15 +708,13 @@
         }
     }
 
-    // "Enregistrer la notation" ou "Générer le Grade Report" : rappel de l'indicateur à poser sur la carte.
+    // Notation enregistrée ou GradeReport généré, y compris après correction d'une erreur : rappel de l'indicateur à poser sur la carte.
     // L'envoi bloqué par le contrôle des notations n'arrive pas jusqu'ici
     function rappelerIndicateur(e) {
         const form = e.target, carte = form.closest?.('.popin-report') && form.getAttribute('action')?.match(/\/cards\/(\d+)\//)?.[1];
         const tr = carte && document.querySelector(`tr a[href$="/cards/${carte}/edit_grade_report"]`)?.closest('tr');
         if (!tr || !aScan(tr) || form.querySelector('[name*="[rejected]"]:checked')) return;
-        const bouton = form.querySelector('button[type="submit"]'), visible = x => !!x && x.offsetWidth > 0;
-        if (!visible(bouton?.querySelector('.report-button-notation')) && !visible(bouton?.querySelector('.report-button-generate'))) return;
-        const b = bouton.getBoundingClientRect();
+        const b = (form.querySelector('button[type="submit"]') || form).getBoundingClientRect();
         document.querySelector('.ccc-cms-indicateur')?.remove();
         const pop = creer('div', { className: 'ccc-cms-indicateur' }, creer('i'), "Mettre l'indicateur Scan");
         document.body.append(pop);
@@ -1437,7 +1461,7 @@
     const isoler = f => { try { f(); } catch (e) { console.error('[CCC personnalisation]', e); } };
 
     function rendre() {
-        if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); }
+        if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); isoler(ajusterTableau); }
         else if (extId || blocId) isoler(rendreFiche);
         else if (jeuId) isoler(rendreListeExtensions);
     }
@@ -1449,7 +1473,12 @@
         isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(iconePage()));
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
         if (liste) activerBulles();
-        if (estCommande) document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
+        if (estCommande) {
+            document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
+            // Fenêtre redimensionnée, zoom de Chrome changé, polices arrivées
+            addEventListener('resize', () => isoler(ajusterTableau));
+            document.fonts.ready.then(() => isoler(ajusterTableau));
+        }
         if (!estCommande && !jeuId) return;
         activerBulles();
         rendre();
