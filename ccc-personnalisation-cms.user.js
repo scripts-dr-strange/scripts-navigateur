@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.15.0
+// @version      1.15.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -34,6 +34,7 @@
     const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
     const JOURS_MASQUEE = 50;           // une commande en retard masquée ne revient pas avant ce délai
     const SCAN_AU_DELA_DE = 500;   // valeur déclarée, en € : scans inclus au-delà
+    const SERRAGE = 0.9;   // 1 = jamais deux lignes ; plus bas = texte plus gros, mais plus de noms sur deux lignes
     const TEXTE_MIN_PX = 12;   // taille minimale du texte du tableau des cartes, à l'écran
     const INDICATEUR_MS = 2000;   // durée du rappel "Mettre l'indicateur Scan"
     const LECTURES_PARALLELES = 6;      // commandes lues en même temps
@@ -162,6 +163,11 @@
         /* Garantie : en CSS seul, sans texte ajouté dans la case, que d'autres scripts lisent pour le prix */
         td[data-ccc-cms-garantie] { position: relative; }
         td[data-ccc-cms-garantie]::after { content: attr(data-ccc-cms-garantie); position: absolute; left: 5px; top: calc(50% + 8px); padding: 0 5px; border-radius: 7px; background: #2e9e5b; color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; white-space: nowrap; pointer-events: none; }
+        .ccc-cms-serre tr > :not(.ccc-cms-hote) { padding-right: 4px !important; }
+        .ccc-cms-serre tr > :not(:first-child) { padding-left: 4px !important; }
+        .ccc-cms-serre td .label-color { padding-left: 8px !important; padding-right: 8px !important; }
+        .ccc-cms-serre td .ccc-cms-reeval { margin-right: -8px; }
+        .ccc-cms-serre td[data-ccc-cms-garantie]::after { left: 0; }
         .ccc-cms-voile { position: fixed; inset: 0; background: #0007; z-index: 99990; display: flex; align-items: center; justify-content: center; }
         .ccc-cms-pop { box-sizing: border-box; background: #fff; color: #222; width: min(640px, 92vw); max-height: 90vh; overflow: auto; border-radius: ${ARRONDI_BLOC}; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
         .ccc-cms-pop h3 { margin: 0 0 4px; }
@@ -653,7 +659,8 @@
     }
 
     // ---- Tableau des cartes à la taille de l'écran ----
-    // Réduit juste ce qu'il faut pour que chaque carte tienne sur une ligne, quel que soit le zoom de Chrome (150 % pour le GradeReport).
+    // Trop large pour l'écran (Chrome à 150 % pour le GradeReport) : marges des colonnes resserrées, puis réduction juste suffisante.
+    // Les noms les plus longs passent sur deux lignes (SERRAGE), pour garder un texte plus gros.
     // Le texte ne descend pas sous TEXTE_MIN_PX à l'écran, sauf si c'est le seul moyen de ne pas dépasser du cadre
     const ajustes = new WeakMap();
     function ajusterTableau() {
@@ -665,8 +672,11 @@
         if (ajustes.get(t) === cle) return;
         ajustes.set(t, cle);
         // Largeur nécessaire sans aucun retour à la ligne
+        t.classList.remove('ccc-cms-serre');
         Object.assign(t.style, { zoom: '', maxWidth: 'none', width: 'max-content' });
-        const voulue = t.offsetWidth, texte = parseFloat(getComputedStyle(t.tBodies[0]?.rows[0]?.cells[0] || t).fontSize);
+        let voulue = t.offsetWidth;
+        if (voulue > utile) { t.classList.add('ccc-cms-serre'); voulue = t.offsetWidth * SERRAGE; }
+        const texte = parseFloat(getComputedStyle(t.tBodies[0]?.rows[0]?.cells[0] || t).fontSize);
         Object.assign(t.style, { maxWidth: '', width: '' });
         let zoom = Math.min(1, Math.max(utile / voulue, TEXTE_MIN_PX / (texte * zoomChrome)));
         for (let i = 0; i < 5; i++) {
