@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.12.2
+// @version      1.13.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -33,6 +33,8 @@
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
     const BLOCS_VALABLES_MS = 24 * 36e5;   // liste extension -> bloc d'un jeu, relue au-delà de ce délai
     const JOURS_MASQUEE = 50;           // une commande en retard masquée ne revient pas avant ce délai
+    const SCAN_AU_DELA_DE = 500;   // valeur déclarée, en € : scans inclus au-delà
+    const INDICATEUR_MS = 1000;   // durée du rappel "Mettre l'indicateur Scan"
     const LECTURES_PARALLELES = 6;      // commandes lues en même temps
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
 
@@ -147,6 +149,12 @@
         .ccc-cms-retards .fin { padding: 4px 10px; border-radius: 8px; background: #ff5a5a; color: #fff; }
         .ccc-cms-retards .vide { font-style: italic; opacity: .6; }
 
+        /* Scan à faire : même forme que les modes de traitement. Marges négatives : le cadre n'agrandit ni la ligne ni la colonne */
+        .ccc-cms-scan { background: #ff5a5a !important; color: #fff !important; margin: -6px -12px -4px; white-space: nowrap; }
+        /* Rappel de l'indicateur en mousse, à l'enregistrement d'une notation */
+        .ccc-cms-indicateur { position: fixed; z-index: 99999; padding: 16px 18px 13px; white-space: nowrap; border-radius: ${ARRONDI_BLOC}; background: #fff; box-shadow: 0 8px 30px #0007; color: #222; font-size: 15px; font-weight: 700; line-height: 1.25; text-align: center; pointer-events: none; animation: ccc-cms-indicateur ${INDICATEUR_MS}ms ease-out both; }
+        .ccc-cms-indicateur i { display: block; width: 24px; height: 120px; margin: 0 auto 12px; border-radius: 3px; background: #ff5a5a; }
+        @keyframes ccc-cms-indicateur { 0% { opacity: 0; transform: scale(.85); } 10%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; } }
         /* Garantie : en CSS seul, sans texte ajouté dans la case, que d'autres scripts lisent pour le prix */
         td[data-ccc-cms-garantie] { position: relative; }
         td[data-ccc-cms-garantie]::after { content: attr(data-ccc-cms-garantie); position: absolute; left: 5px; top: calc(50% + 8px); padding: 0 5px; border-radius: 7px; background: #2e9e5b; color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; white-space: nowrap; pointer-events: none; }
@@ -636,18 +644,60 @@
             if (acces()) s.bloc();   // blocs du jeu chargés d'avance, pour une fenêtre de notation immédiate
         }
         isoler(rendreGaranties);
+        isoler(rendreScans);
         rendreNotation();
+    }
+
+    // ---- Cartes à scanner : valeur déclarée de plus de 500 €, ou "Option : Scans" sur une ligne sous la carte ----
+    const eurosDe = td => { const m = texteDe(td).replace(/\s/g, '').match(/^(\d+(?:[.,]\d+)?)€$/); return m ? +m[1].replace(',', '.') : 0; };
+
+    // Cases qui disent qu'une carte a un scan
+    function casesScan(tr) {
+        const iVd = [...(tr.closest('table').tHead?.rows[0]?.cells || [])].findIndex(th => texteDe(th) === 'VD'), vd = tr.cells[iVd];
+        const cases = vd && eurosDe(vd) > SCAN_AU_DELA_DE ? [vd] : [];
+        for (let l = tr.nextElementSibling; l && !l.querySelector('.card-number'); l = l.nextElementSibling) {
+            cases.push(...[...l.cells].filter(td => /^option\s*:\s*scans?$/i.test(texteDe(td))));
+        }
+        return cases;
+    }
+
+    function rendreScans() {
+        const voulues = new Set([...document.querySelectorAll('table tr .card-number')].flatMap(n => casesScan(n.closest('tr'))));
+        for (const e of document.querySelectorAll('.ccc-cms-scan')) if (!voulues.has(e.parentElement)) e.replaceWith(...e.childNodes);
+        for (const td of voulues) {
+            if (td.querySelector('.ccc-cms-scan') || td.querySelector('input')) continue;
+            const e = creer('span', { className: 'label-color ccc-cms-scan', textContent: texteDe(td) });
+            td.replaceChildren(e);
+        }
+    }
+
+    // "Enregistrer la notation" ou "Générer le Grade Report" : rappel de l'indicateur à poser sur la carte.
+    // L'envoi bloqué par le contrôle des notations n'arrive pas jusqu'ici
+    function rappelerIndicateur(e) {
+        const form = e.target, carte = form.closest?.('.popin-report') && form.getAttribute('action')?.match(/\/cards\/(\d+)\//)?.[1];
+        const tr = carte && document.querySelector(`tr a[href$="/cards/${carte}/edit_grade_report"]`)?.closest('tr');
+        if (!tr || !casesScan(tr).length || form.querySelector('[name*="[rejected]"]:checked')) return;
+        const bouton = form.querySelector('button[type="submit"]'), visible = x => !!x && x.offsetWidth > 0;
+        if (!visible(bouton?.querySelector('.report-button-notation')) && !visible(bouton?.querySelector('.report-button-generate'))) return;
+        const b = bouton.getBoundingClientRect();
+        document.querySelector('.ccc-cms-indicateur')?.remove();
+        const pop = creer('div', { className: 'ccc-cms-indicateur' }, creer('i'), "Mettre l'indicateur Scan");
+        document.body.append(pop);
+        // Centré sur le bouton, sans sortir de l'écran
+        const placer = (milieu, taille, ecran) => `${Math.max(8, Math.min(milieu - taille / 2, ecran - taille - 8))}px`;
+        pop.style.left = placer(b.left + b.width / 2, pop.offsetWidth, innerWidth);
+        pop.style.top = placer(b.top + b.height / 2, pop.offsetHeight, innerHeight);
+        setTimeout(() => pop.remove(), INDICATEUR_MS);
     }
 
     // Pastille verte sous le prix des cartes garanties, pour les super admins
     function rendreGaranties() {
-        const euros = td => { const m = texteDe(td).replace(/\s/g, '').match(/^(\d+(?:[.,]\d+)?)€$/); return m ? +m[1].replace(',', '.') : 0; };
         const lignes = [...document.querySelectorAll('table tr')].filter(tr => tr.querySelector('.card-number'));
         const entetes = [...(lignes[0]?.closest('table').tHead?.rows[0]?.cells || [])].map(texteDe), iVd = entetes.indexOf('VD'), iPrix = entetes.lastIndexOf('€');
         if (iVd < 0 || iPrix < 0) return;
         const jour = texteDe(document.querySelector('.order-title')).match(/(\d{2})\/(\d{2})\/(\d{4})/);
         const mode = texteDe(document.querySelector('fieldset > h4 > span.label-color[class*="label-processing-"]'));
-        const cartes = lignes.map(tr => ({ type: texteDe(tr.cells[0]).replace(/^\d+\s*/, ''), vd: euros(tr.cells[iVd]), prix: euros(tr.cells[iPrix]) }));
+        const cartes = lignes.map(tr => ({ type: texteDe(tr.cells[0]).replace(/^\d+\s*/, ''), vd: eurosDe(tr.cells[iVd]), prix: eurosDe(tr.cells[iPrix]) }));
         const montants = peutEcrire('superAdmin') && jour ? calculerGaranties(cartes, mode, `${jour[3]}-${jour[2]}-${jour[1]}`) : [];
         lignes.forEach((tr, i) => {
             const td = tr.cells[iPrix], texte = montants[i] > 0 ? `Ass. VD ${montants[i].toFixed(2).replace('.', ',')}€` : '';
@@ -1388,6 +1438,7 @@
         isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(iconePage()));
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
         if (liste) activerBulles();
+        if (estCommande) document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
         if (!estCommande && !jeuId) return;
         activerBulles();
         rendre();
