@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.13.0
+// @version      1.13.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -150,7 +150,8 @@
         .ccc-cms-retards .vide { font-style: italic; opacity: .6; }
 
         /* Scan à faire : même forme que les modes de traitement. Marges négatives : le cadre n'agrandit ni la ligne ni la colonne */
-        .ccc-cms-scan { background: #ff5a5a !important; color: #fff !important; margin: -6px -12px -4px; white-space: nowrap; }
+        .ccc-cms-scan, .ccc-cms-reeval { background: #ff5a5a !important; color: #fff !important; margin: -6px -12px -4px; white-space: nowrap; }
+        .ccc-cms-reeval { background: #7b4bd6 !important; margin-left: 0; }
         /* Rappel de l'indicateur en mousse, à l'enregistrement d'une notation */
         .ccc-cms-indicateur { position: fixed; z-index: 99999; padding: 16px 18px 13px; white-space: nowrap; border-radius: ${ARRONDI_BLOC}; background: #fff; box-shadow: 0 8px 30px #0007; color: #222; font-size: 15px; font-weight: 700; line-height: 1.25; text-align: center; pointer-events: none; animation: ccc-cms-indicateur ${INDICATEUR_MS}ms ease-out both; }
         .ccc-cms-indicateur i { display: block; width: 24px; height: 120px; margin: 0 auto 12px; border-radius: 3px; background: #ff5a5a; }
@@ -668,6 +669,10 @@
             if (td.querySelector('.ccc-cms-scan') || td.querySelector('input')) continue;
             const e = creer('span', { className: 'label-color ccc-cms-scan', textContent: texteDe(td) });
             td.replaceChildren(e);
+        }
+        // Service "Réévaluation" en violet
+        for (const n of document.querySelectorAll('table tr .card-number + span:not(.ccc-cms-reeval)')) {
+            if (/^(réévaluation|re-?evaluation|crossover)$/i.test(texteDe(n))) n.classList.add('label-color', 'ccc-cms-reeval');
         }
     }
 
