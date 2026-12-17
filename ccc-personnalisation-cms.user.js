@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.12.1
+// @version      1.12.2
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -874,6 +874,7 @@
     // La date n'est que dans la page de chaque commande : elle est lue une fois puis gardée sur le Mac.
     // En Traitement 2, elle est modifiable : relue à chaque vérification.
     let retards = null;
+    const REGLE_RETARDS = 2;   // à augmenter quand la règle change : la liste du jour est alors refaite une fois
     const jourLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const joursEntre = (a, b) => Math.round((new Date(`${b}T12:00`) - new Date(`${a}T12:00`)) / 864e5);
 
@@ -892,14 +893,14 @@
         try { j = await r.json(); } catch { throw new Error('liste des commandes illisible (session expirée ?)'); }
         if (!Array.isArray(j.data)) throw new Error('liste des commandes illisible');
         const lire = h => { const e = new DOMParser().parseFromString(h || '', 'text/html').body; return { texte: texteDe(e), classe: e.querySelector('span')?.className || '' }; };
-        return j.data.map(d => ({ numero: lire(String(d.number)).texte, client: lire(`${d.firstName || ''} ${d.lastName || ''}`).texte, mode: lire(d.processingType), statut: lire(d.state), commentaire: lire(d.commentCcc).texte }))
+        return j.data.map(d => ({ numero: lire(String(d.number)).texte, client: lire(`${d.firstName || ''} ${d.lastName || ''}`).texte, mode: lire(d.processingType), statut: lire(d.state), livraison: lire(d.shippingMethod), commentaire: lire(d.commentCcc).texte }))
             .filter(c => /label-(re)?processing(?![\w-])/.test(c.statut.classe));
     }
 
     async function verifierRetards(force) {
         const enregistre = GM_getValue('retards', null);
         // Une seule vérification automatique par jour, à la première ouverture de la liste. Ensuite : bouton "Actualiser"
-        if (retards.enCours || (!force && enregistre?.jour === jourLocal(new Date()))) return;
+        if (retards.enCours || (!force && enregistre?.jour === jourLocal(new Date()) && enregistre.regle === REGLE_RETARDS)) return;
         // Un seul onglet travaille à la fois
         if (Date.now() - GM_getValue('retardsVerrou', 0) < 20000) {
             retards.message = 'Vérification en cours dans un autre onglet...';
@@ -919,7 +920,9 @@
             const commandes = await listerEnTraitement(), aujourdhui = jourLocal(new Date());
             const connues = GM_getValue('finsTraitement', {}), fins = {}, lues = {};
             const enTraitement2 = c => /reprocessing/.test(c.statut.classe);
-            const depassee = c => fins[c.numero] && fins[c.numero].fin < aujourdhui;
+            // Ultra-Express à expédier : part le lendemain de sa date de fin, donc en retard à partir de 2 jours. En main propre : dès 1 jour
+            const expedieeLendemain = c => /ultra-express/i.test(`${c.mode.classe} ${c.mode.texte}`) && !!c.livraison.texte && !/main[\s-]propre/i.test(`${c.livraison.classe} ${c.livraison.texte}`);
+            const depassee = c => !!fins[c.numero] && joursEntre(fins[c.numero].fin, aujourdhui) > (expedieeLendemain(c) ? 1 : 0);
             for (const c of commandes) {
                 const k = connues[c.numero];
                 // Date de Traitement 2 jamais réutilisée : elle ne vaut plus si la commande repasse en Traitement
@@ -952,7 +955,7 @@
             const lignes = commandes.filter(c => depassee(c) || (lues[c.numero] && !lues[c.numero].fin))
                 .map(c => ({ ...c, fin: fins[c.numero]?.fin || '', total: lues[c.numero]?.total, traitees: lues[c.numero]?.traitees }))
                 .sort((a, b) => (a.fin || '9').localeCompare(b.fin || '9') || a.numero.localeCompare(b.numero));
-            GM_setValue('retards', { le: Date.now(), jour: aujourdhui, lignes, illisibles });
+            GM_setValue('retards', { le: Date.now(), jour: aujourdhui, regle: REGLE_RETARDS, lignes, illisibles });
         } catch (e) {
             console.warn('[CCC personnalisation]', e);
             retards.erreur = `Vérification impossible : ${e.message}`;
