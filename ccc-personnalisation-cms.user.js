@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.10.3
+// @version      1.11.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -27,7 +27,7 @@
     const TITRE_EXTENSION = 'Spécificité série';   // affiché après le jeu et le nom de l'extension
     const TITRE_BLOC = 'Spécificité bloc';
     const COLONNES = [['Défaut', 'Ex : Petit poc (bordure droite)'], ['Autre info ?', 'Ex : Recto'], ['Impact', 'Ex : 9.5 à 9 le plus souvent'], ['Fréquence', 'Ex : 30%'],
-        ['Seulement ces cartes', 'Toutes, ou : Mew, Pikachu']];   // titre, exemple grisé
+        ['N° de carte', 'Toutes, ou : 187-196,199']];   // titre, exemple grisé
     const ATTENTE_MAX_MS = 20000;       // au-delà, la liste du CMS s'affiche quoi qu'il arrive
     const DELAI_MAX_MS = 30000;         // réponse maximum du Google Sheets
     const RELECTURE_MS = 2 * 60000;     // page restée ouverte : commentaires relus au-delà de ce délai
@@ -199,13 +199,30 @@
     // "30%" ou "30" -> "30% des cartes" ; un texte libre ("rare") reste tel quel
     const frequence = f => /^\d[\d\s.,àa-]*%?$/.test(f) ? `${f.replace(/\s*%$/, '')}% des cartes` : /%$/.test(f) ? `${f} des cartes` : f;
 
-    // Filtre de cartes : "Mew, Pikachu". Mots entiers, sans tenir compte des majuscules ni des accents :
-    // "Mew" convient à "Mew ex", pas à "Mewtwo"
-    const enMots = t => ` ${String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
-    const nomsFiltre = filtre => String(filtre || '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
+    // Numéro d'une carte : "005" -> 5, "TG12" -> TG + 12, "199*" -> 199 + * ; null s'il est vide ou illisible
+    function lireNumero(t) {
+        const m = String(t || '').toUpperCase().split('/')[0].trim().match(/^([A-Z]*)\s*(\d+)([A-Z*]*)$/);
+        return m && { prefixe: m[1], n: +m[2], suffixe: m[3] };
+    }
+
+    // Filtre de cartes : "187-196" (de 187 à 196), "187,199" (ces deux-là), "TG1-TG12". Ce qui n'est pas compris va dans "erreurs"
+    function lireFiltre(filtre) {
+        const plages = [], erreurs = [];
+        const t = String(filtre || '').toUpperCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/(\d)\s*À\s*(?=[A-Z]*\d)/g, '$1-').replace(/\sET\s/g, ',').replace(/\s*-\s*/g, '-').replace(/([A-Z])\s+(?=\d)/g, '$1');
+        for (const x of t.split(/[,;\s]+/).filter(Boolean)) {
+            const [de, a = de] = x.split('-').map(lireNumero);
+            if (x.split('-').length > 2 || !de || !a || (a.prefixe && a.prefixe !== de.prefixe)) erreurs.push(x);
+            else plages.push({ prefixe: de.prefixe, de: Math.min(de.n, a.n), a: Math.max(de.n, a.n), suffixe: x.includes('-') ? '' : de.suffixe });
+        }
+        return { plages, erreurs };
+    }
+
+    // true, false, ou null si on ne peut pas le savoir (numéro de la carte absent, filtre illisible)
     function concerne(filtre, carte) {
-        const noms = nomsFiltre(filtre).map(enMots).filter(x => x.trim());
-        return !noms.length || noms.some(x => enMots(carte).includes(x));
+        const { plages } = lireFiltre(filtre), c = lireNumero(carte);
+        if (!String(filtre || '').trim()) return true;
+        if (!plages.length || !c) return null;
+        return plages.some(p => p.prefixe === c.prefixe && c.n >= p.de && c.n <= p.a && (!p.suffixe || p.suffixe === c.suffixe));
     }
 
     // "15% des cartes: Défaut - Info = Impact"
@@ -215,12 +232,12 @@
         return [quand, [joindre(defaut, info), impact].filter(Boolean).join(' = ')].filter(Boolean).join(': ');
     }
 
-    // Texte tel qu'il est montré. Avec un nom de carte : seulement les lignes qui la concernent ; sans : tout, filtre indiqué
+    // Texte tel qu'il est montré. Avec un numéro de carte : seulement les lignes qui la concernent ; sans, ou dans le doute : filtre indiqué
     function texteAffiche(type, texte, carte) {
         if (type !== 'series') return normaliser(texte);
         const { defauts, libre } = decouper(texte);
-        const lignes = defauts.filter(d => carte === undefined || concerne(d[4], carte))
-            .map(d => `• ${phrase(d)}${carte === undefined && nomsFiltre(d[4]).length ? ` (seulement : ${nomsFiltre(d[4]).join(', ')})` : ''}`);
+        const lignes = defauts.map(d => [d, carte === undefined ? (d[4] ? null : true) : concerne(d[4], carte)]).filter(([, oui]) => oui !== false)
+            .map(([d, oui]) => `• ${phrase(d)}${oui === null ? ` (seulement : ${d[4]})` : ''}`);
         return [lignes.join('\n'), libre].filter(Boolean).join(PUCE.test(libre) ? '\n' : '\n\n');
     }
 
@@ -312,6 +329,8 @@
     }
 
     async function enregistrer(type, id, texte, vu) {
+        const erreurs = type === 'series' ? decouper(texte).defauts.flatMap(d => lireFiltre(d[4]).erreurs) : [];
+        if (erreurs.length) throw new Error(`N° de carte non compris : "${erreurs.join(', ')}". Exemples : 187-196 ou 187,199.`);
         // Une relecture partie avant l'enregistrement ne doit pas réafficher l'ancien texte
         await etat.enCours;
         const r = await appeler({ action: 'ecrire', type, id, texte: contenuUtile(type, texte), vu: vu || 0, ...type === 'clients' && id === emailClient() ? { client: ficheClient() } : {} });
@@ -575,7 +594,7 @@
 
     function serieDeLigne(tr) {
         const entetes = [...(tr.closest('table')?.tHead?.rows[0]?.cells || [])].map(texteDe);
-        const cellules = [/^(jeu|game)$/i, /^ext\.?$/i, /^code$/i, /^(langue|language)$/i, /^(nom|name)$/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
+        const cellules = [/^(jeu|game)$/i, /^ext\.?$/i, /^code$/i, /^(langue|language)$/i, /^n[º°o]\.?\s*ext|^ext\.?\s*n/i].map(r => tr.cells[entetes.findIndex(t => r.test(t))]);
         const [jeu, nom, code, langue, carte] = cellules.map(texteDe), id = cleSerie(jeu, nom);
         return id && { id, jeu, carte, cellule: cellules[1], titre: `${jeu} - ${nom} - ${TITRE_EXTENSION}`, bloc: () => trouverBloc(jeu, nom, code, langue) };
     }
