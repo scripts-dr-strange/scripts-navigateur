@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.13.1
+// @version      1.14.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -149,9 +149,11 @@
         .ccc-cms-retards .fin { padding: 4px 10px; border-radius: 8px; background: #ff5a5a; color: #fff; }
         .ccc-cms-retards .vide { font-style: italic; opacity: .6; }
 
-        /* Scan à faire : même forme que les modes de traitement. Marges négatives : le cadre n'agrandit ni la ligne ni la colonne */
-        .ccc-cms-scan, .ccc-cms-reeval { background: #ff5a5a !important; color: #fff !important; margin: -6px -12px -4px; white-space: nowrap; }
-        .ccc-cms-reeval { background: #7b4bd6 !important; margin-left: 0; }
+        /* Service "Réévaluation" : même forme que les modes de traitement. Marges négatives : le cadre n'agrandit ni la ligne ni la colonne */
+        .ccc-cms-reeval { background: #7b4bd6 !important; color: #fff !important; margin: -6px -12px -4px 0; white-space: nowrap; }
+        /* Carte avec scan : petit indicateur en mousse penché après les boutons, sans largeur pour ne rien déplacer */
+        .ccc-cms-mousse { position: relative; display: inline-block; width: 0; height: 0; vertical-align: middle; }
+        .ccc-cms-mousse::before { content: ''; position: absolute; left: 12px; top: -14px; width: 5.6px; height: 28px; border-radius: 1.5px; background: #ff5a5a; transform: rotate(20deg); }
         /* Rappel de l'indicateur en mousse, à l'enregistrement d'une notation */
         .ccc-cms-indicateur { position: fixed; z-index: 99999; padding: 16px 18px 13px; white-space: nowrap; border-radius: ${ARRONDI_BLOC}; background: #fff; box-shadow: 0 8px 30px #0007; color: #222; font-size: 15px; font-weight: 700; line-height: 1.25; text-align: center; pointer-events: none; animation: ccc-cms-indicateur ${INDICATEUR_MS}ms ease-out both; }
         .ccc-cms-indicateur i { display: block; width: 24px; height: 120px; margin: 0 auto 12px; border-radius: 3px; background: #ff5a5a; }
@@ -652,23 +654,27 @@
     // ---- Cartes à scanner : valeur déclarée de plus de 500 €, ou "Option : Scans" sur une ligne sous la carte ----
     const eurosDe = td => { const m = texteDe(td).replace(/\s/g, '').match(/^(\d+(?:[.,]\d+)?)€$/); return m ? +m[1].replace(',', '.') : 0; };
 
-    // Cases qui disent qu'une carte a un scan
-    function casesScan(tr) {
-        const iVd = [...(tr.closest('table').tHead?.rows[0]?.cells || [])].findIndex(th => texteDe(th) === 'VD'), vd = tr.cells[iVd];
-        const cases = vd && eurosDe(vd) > SCAN_AU_DELA_DE ? [vd] : [];
+    function aScan(tr) {
+        const iVd = [...(tr.closest('table').tHead?.rows[0]?.cells || [])].findIndex(th => texteDe(th) === 'VD');
+        if (eurosDe(tr.cells[iVd]) > SCAN_AU_DELA_DE) return true;
         for (let l = tr.nextElementSibling; l && !l.querySelector('.card-number'); l = l.nextElementSibling) {
-            cases.push(...[...l.cells].filter(td => /^option\s*:\s*scans?$/i.test(texteDe(td))));
+            if ([...l.cells].some(td => /^option\s*:\s*scans?$/i.test(texteDe(td)))) return true;
         }
-        return cases;
+        return false;
     }
 
     function rendreScans() {
-        const voulues = new Set([...document.querySelectorAll('table tr .card-number')].flatMap(n => casesScan(n.closest('tr'))));
-        for (const e of document.querySelectorAll('.ccc-cms-scan')) if (!voulues.has(e.parentElement)) e.replaceWith(...e.childNodes);
-        for (const td of voulues) {
-            if (td.querySelector('.ccc-cms-scan') || td.querySelector('input')) continue;
-            const e = creer('span', { className: 'label-color ccc-cms-scan', textContent: texteDe(td) });
-            td.replaceChildren(e);
+        for (const bouton of document.querySelectorAll('table tr a[data-grade-report]')) {
+            const tr = bouton.closest('tr');
+            if (!tr.querySelector('.card-number')) continue;
+            // Une carte refusée n'a pas d'indicateur
+            const oui = !tr.classList.contains('card-rejected') && aScan(tr);
+            poser(bouton.parentElement, ':scope > .ccc-cms-mousse', String(oui), () => {
+                if (!oui) return null;
+                const e = creer('i', { className: 'ccc-cms-mousse' });
+                e.dataset.cccCmsBulle = "Carte avec scan : mettre l'indicateur";
+                return e;
+            }, e => [...bouton.parentElement.querySelectorAll(':scope > .btn')].at(-1).after(e));
         }
         // Service "Réévaluation" en violet
         for (const n of document.querySelectorAll('table tr .card-number + span:not(.ccc-cms-reeval)')) {
@@ -681,7 +687,7 @@
     function rappelerIndicateur(e) {
         const form = e.target, carte = form.closest?.('.popin-report') && form.getAttribute('action')?.match(/\/cards\/(\d+)\//)?.[1];
         const tr = carte && document.querySelector(`tr a[href$="/cards/${carte}/edit_grade_report"]`)?.closest('tr');
-        if (!tr || !casesScan(tr).length || form.querySelector('[name*="[rejected]"]:checked')) return;
+        if (!tr || !aScan(tr) || form.querySelector('[name*="[rejected]"]:checked')) return;
         const bouton = form.querySelector('button[type="submit"]'), visible = x => !!x && x.offsetWidth > 0;
         if (!visible(bouton?.querySelector('.report-button-notation')) && !visible(bouton?.querySelector('.report-button-generate'))) return;
         const b = bouton.getBoundingClientRect();
