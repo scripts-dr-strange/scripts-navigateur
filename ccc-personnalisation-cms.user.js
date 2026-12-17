@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.11.0
+// @version      1.12.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -147,6 +147,9 @@
         .ccc-cms-retards .fin { padding: 4px 10px; border-radius: 8px; background: #ff5a5a; color: #fff; }
         .ccc-cms-retards .vide { font-style: italic; opacity: .6; }
 
+        /* Garantie : en CSS seul, sans texte ajouté dans la case, que d'autres scripts lisent pour le prix */
+        td[data-ccc-cms-garantie] { position: relative; }
+        td[data-ccc-cms-garantie]::after { content: attr(data-ccc-cms-garantie); position: absolute; left: 5px; top: calc(50% + 8px); padding: 0 5px; border-radius: 7px; background: #2e9e5b; color: #fff; font-size: 10px; font-weight: 700; line-height: 13px; white-space: nowrap; pointer-events: none; }
         .ccc-cms-voile { position: fixed; inset: 0; background: #0007; z-index: 99990; display: flex; align-items: center; justify-content: center; }
         .ccc-cms-pop { box-sizing: border-box; background: #fff; color: #222; width: min(640px, 92vw); max-height: 90vh; overflow: auto; border-radius: ${ARRONDI_BLOC}; padding: 22px 26px; box-shadow: 0 10px 40px #0006; }
         .ccc-cms-pop h3 { margin: 0 0 4px; }
@@ -264,6 +267,49 @@
         if (jours === 0) return `Aujourd'hui à ${heure}`;
         if (jours === 1) return `Hier à ${heure}`;
         return `${d.getDate()} ${MOIS[d.getMonth()]}${d.getFullYear() === maintenant.getFullYear() ? '' : ` ${d.getFullYear()}`} à ${heure}`;
+    }
+    // ---- Garantie de la valeur déclarée ----
+    // Garantie d'une carte : 2 % de sa valeur déclarée, ajoutés au tarif. Le CMS ne l'indique pas : elle est déduite du prix.
+    // Tarif = base selon la valeur déclarée (jusqu'à 50, 100, 500 €, au-delà) + supplément du mode. Nouveau tarif : ajouter une ligne en haut
+    const TARIFS = [['2026-05-20', [20, 23, 27, 31]], ['2026-01-01', [17, 20, 24, 28]], ['', [15, 18, 22, 26]]];
+    const SUPPLEMENTS = { economique: 0, express: 5, 'super-express': 20, 'ultra-express': 40 };
+    const TAUX_GARANTIE = 0.02;
+    // Parfois un même coefficient s'applique à toute la commande : frais, ou prix hors taxes
+    const COEFFICIENTS = [1, 1 / 1.2, 1.02, 1.0075, 1.006];
+
+    // cartes : [{ type, vd, prix }] ; jour : "2026-12-16". Rend, par carte, le montant de la garantie, 0 sans garantie, null si on ne peut pas savoir
+    function calculerGaranties(cartes, mode, jour) {
+        const tranche = vd => vd <= 50 ? 0 : vd <= 100 ? 1 : vd <= 500 ? 2 : 3, proche = (a, b) => Math.abs(a - b) < 0.011;
+        const supplement = SUPPLEMENTS[String(mode).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()];
+        const utiles = cartes.filter(c => c.vd > 0 && c.prix > 0 && /^(certification|authenti|réévaluation|crossover)/i.test(c.type));
+        const groupe = c => /^(certification|authenti)/i.test(c.type) ? tranche(c.vd) : 'r';
+        // prix = base, ou base + garantie
+        const lire = (c, base, k) => proche(c.prix, base * k) ? 0 : proche(c.prix, (base + c.vd * TAUX_GARANTIE) * k) ? c.vd * TAUX_GARANTIE * k : null;
+        const resultat = new Map(), rendre = () => cartes.map(c => resultat.get(c) ?? null);
+        if (!utiles.length) return rendre();
+        if (supplement !== undefined) {
+            // Grille du jour de la commande ; la voisine aussi dans la semaine qui suit un changement (panier commencé avant)
+            const i = TARIFS.findIndex(([debut]) => jour >= debut), debut = TARIFS[i][0];
+            const grilles = [TARIFS[i][1], ...debut && TARIFS[i + 1] && new Date(jour) - new Date(debut) < 7 * 864e5 ? [TARIFS[i + 1][1]] : []];
+            let meilleur = { n: 0 };
+            for (const k of COEFFICIENTS) for (const g of grilles) {
+                const lus = utiles.map(c => lire(c, (groupe(c) === 'r' ? g[0] : g[groupe(c)]) + supplement, k)), n = lus.filter(x => x !== null).length;
+                if (n > meilleur.n) meilleur = { n, lus };
+            }
+            if (meilleur.n * 2 > utiles.length) { utiles.forEach((c, j) => resultat.set(c, meilleur.lus[j])); return rendre(); }
+        }
+        // Tarif particulier : la base est retrouvée en comparant les cartes entre elles, il en faut au moins deux de valeurs différentes
+        for (const g of new Set(utiles.map(groupe))) {
+            const lot = utiles.filter(c => groupe(c) === g), essais = [];
+            for (const base of new Set(lot.flatMap(c => [c.prix, c.prix - c.vd * TAUX_GARANTIE]))) {
+                const lus = lot.map(c => lire(c, base, 1)), avec = new Set(lot.filter((c, j) => lus[j] !== null).map(c => c.vd));
+                essais.push({ valeurs: avec.size, n: lus.filter(x => x !== null).length, lus });
+            }
+            essais.sort((a, b) => b.valeurs - a.valeurs || b.n - a.n);
+            const [un, deux] = essais, meme = deux && un.lus.every((x, j) => x === deux.lus[j]);
+            if (un.valeurs >= 2 && un.n * 2 > lot.length && (!deux || meme || un.valeurs > deux.valeurs)) lot.forEach((c, j) => resultat.set(c, un.lus[j]));
+        }
+        return rendre();
     }
     // ================= FIN LOGIQUE (testée) =================
 
@@ -589,7 +635,25 @@
             poserIcone(s.cellule, 'series', s.id, s.titre, s.bloc);
             if (acces()) s.bloc();   // blocs du jeu chargés d'avance, pour une fenêtre de notation immédiate
         }
+        isoler(rendreGaranties);
         rendreNotation();
+    }
+
+    // Pastille verte sous le prix des cartes garanties, pour les super admins
+    function rendreGaranties() {
+        const euros = td => { const m = texteDe(td).replace(/\s/g, '').match(/^(\d+(?:[.,]\d+)?)€$/); return m ? +m[1].replace(',', '.') : 0; };
+        const lignes = [...document.querySelectorAll('table tr')].filter(tr => tr.querySelector('.card-number'));
+        const entetes = [...(lignes[0]?.closest('table').tHead?.rows[0]?.cells || [])].map(texteDe), iVd = entetes.indexOf('VD'), iPrix = entetes.lastIndexOf('€');
+        if (iVd < 0 || iPrix < 0) return;
+        const jour = texteDe(document.querySelector('.order-title')).match(/(\d{2})\/(\d{2})\/(\d{4})/);
+        const mode = texteDe(document.querySelector('fieldset > h4 > span.label-color[class*="label-processing-"]'));
+        const cartes = lignes.map(tr => ({ type: texteDe(tr.cells[0]).replace(/^\d+\s*/, ''), vd: euros(tr.cells[iVd]), prix: euros(tr.cells[iPrix]) }));
+        const montants = peutEcrire('superAdmin') && jour ? calculerGaranties(cartes, mode, `${jour[3]}-${jour[2]}-${jour[1]}`) : [];
+        lignes.forEach((tr, i) => {
+            const td = tr.cells[iPrix], texte = montants[i] > 0 ? `Gar. VD ${montants[i].toFixed(2).replace('.', ',')}€` : '';
+            if (!td || (td.dataset.cccCmsGarantie || '') === texte) return;
+            if (texte) td.dataset.cccCmsGarantie = texte; else delete td.dataset.cccCmsGarantie;
+        });
     }
 
     function serieDeLigne(tr) {
