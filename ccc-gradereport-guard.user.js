@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live)
 // @namespace    https://www.cccgrading.com/
-// @version      0.3.18
+// @version      0.3.19
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : boutons colorés selon les règles, message court au-dessus du bouton à la première tentative sur un bouton rouge/orange (un second clic passe). Sans son.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -113,7 +113,15 @@
         comment: (scalar(m, p + '[comment]') || '').trim(),
         impact: keys.some((k) => !/\[(image|centering|wearLevel|comment)\]/.test(k.slice(p.length)) &&
           m[k].some((e) => isChk(e) && e.checked)),
+        impactBy: {},
       };
+      ['corner', 'side', 'surface'].forEach((c) => {            // éléments impactants cochés, par critère (reliefDefect rattaché à la surface)
+        st.gr[s].impactBy[c] = keys.some((k) => {
+          const rest = k.slice(p.length);
+          const hit = rest.indexOf('[' + c + ']') === 0 || (c === 'surface' && rest === '[reliefDefect]');
+          return hit && m[k].some((e) => isChk(e) && e.checked);
+        });
+      });
     });
     return st;
   }
@@ -278,6 +286,15 @@
         const justified = (s) => st.gr[s].impact || st.gr[s].comment;
         if (rk('front') > rk('back') && !justified('front')) msgs.push('Usure recto > verso : élément impactant ou commentaire à renseigner au recto.');
         if (rk('back') > rk('front') && !justified('back')) msgs.push('Usure verso > recto : élément impactant ou commentaire à renseigner au verso.');
+      }
+      // sous-note la plus faible (hors centrage) : au moins un élément impactant du même critère doit être coché (recto ou verso)
+      const cand = ['corner', 'side', 'surface'].filter((k) => sub[k] != null);
+      const w = cand.length ? Math.min(...cand.map((k) => sub[k])) : null;
+      if (w != null && w < 10) {
+        const weak = cand.filter((k) => sub[k] === w);
+        if (!weak.some((k) => SIDES.some((sd) => st.gr[sd].impactBy[k]))) {
+          msgs.push('Sous-note la plus faible (' + weak.map((k) => KEY_FR[k]).join(' / ') + ' ' + fmt(w) + ') : cocher au moins un élément impactant « ' + weak.map((k) => KEY_FR[k]).join(' » ou « ') + ' ».');
+        }
       }
     }
     return msgs;
