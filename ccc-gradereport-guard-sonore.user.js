@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namespace    https://www.cccgrading.com/ccc-gradereport-guard-sonore
-// @version      0.6.21
+// @version      0.6.22
 // @description  Listing : bouton de notation vert si tout est correct, rouge sombre si Refus. Pop-in : rien de coloré au départ ; à la première tentative sur un bouton en erreur il se colore, un message court s'affiche au-dessus et un son est demandé (un second clic passe).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @run-at       document-idle
@@ -292,8 +292,9 @@
       const w = cand.length ? Math.min(...cand.map((k) => sub[k])) : null;
       if (w != null && w < 10) {
         const weak = cand.filter((k) => sub[k] === w);
-        if (!weak.some((k) => SIDES.some((sd) => st.gr[sd].impactBy[k]))) {
-          msgs.push('Sous-note la plus faible (' + weak.map((k) => KEY_FR[k]).join(' / ') + ' ' + fmt(w) + ') : cocher au moins un élément impactant « ' + weak.map((k) => KEY_FR[k]).join(' » ou « ') + ' ».');
+        const missing = weak.filter((k) => !SIDES.some((sd) => st.gr[sd].impactBy[k]));   // ex aequo : chaque critère à égalité doit avoir sa case
+        if (missing.length) {
+          msgs.push('Sous-note la plus faible (' + weak.map((k) => KEY_FR[k]).join(' = ') + ' ' + fmt(w) + ') : cocher au moins un élément impactant « ' + missing.map((k) => KEY_FR[k]).join(' » et « ') + ' ».');
         }
       }
     }
