@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.15.1
+// @version      1.15.2
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -35,7 +35,8 @@
     const JOURS_MASQUEE = 50;           // une commande en retard masquée ne revient pas avant ce délai
     const SCAN_AU_DELA_DE = 500;   // valeur déclarée, en € : scans inclus au-delà
     const SERRAGE = 0.9;   // 1 = jamais deux lignes ; plus bas = texte plus gros, mais plus de noms sur deux lignes
-    const TEXTE_MIN_PX = 12;   // taille minimale du texte du tableau des cartes, à l'écran
+    const TEXTE_MIN_PX = 12;
+    const MARGE_BOUTONS = 8;   // espace minimal entre un bouton et le bord droit de son cadre blanc, en px   // taille minimale du texte du tableau des cartes, à l'écran
     const INDICATEUR_MS = 2000;   // durée du rappel "Mettre l'indicateur Scan"
     const LECTURES_PARALLELES = 6;      // commandes lues en même temps
     const JOURS_CACHE_CLIENT = 30;      // durée de conservation d'un commentaire client sur le Mac
@@ -684,6 +685,26 @@
             const largeur = t.getBoundingClientRect().width;
             if (largeur <= utile + 1) break;
             zoom *= utile / largeur;
+        }
+    }
+
+    // Boutons de la commande (récapitulatif, factures, étiquettes...) réduits comme le tableau, et jamais hors de leur cadre blanc
+    let boutonsAjustes = '';
+    function ajusterBoutons() {
+        const t = document.querySelector('table tr .card-number')?.closest('table');
+        const boutons = [...document.querySelectorAll('fieldset .btn')].filter(b => !b.closest('table, .popin, .popin-wrapper, .ccc-cms-pop') && b.offsetParent);
+        const reduction = +(t?.style.zoom || 1);
+        const cle = [innerWidth, outerWidth, reduction, boutons.length, boutons.map(b => b.textContent.length).join(), document.fonts.status].join('|');
+        if (!boutons.length || cle === boutonsAjustes) return;
+        boutonsAjustes = cle;
+        for (const b of boutons) b.style.zoom = reduction < 1 ? reduction.toFixed(4) : '';
+        // Ce qui dépasse encore à droite du cadre est réduit davantage (deux passes : les boutons d'une même ligne se décalent)
+        for (let passe = 0; passe < 2; passe++) {
+            for (const b of boutons) {
+                const fin = b.closest('fieldset').getBoundingClientRect().right - MARGE_BOUTONS;
+                const r = b.getBoundingClientRect();
+                if (r.right > fin + 1 && r.width > 0) b.style.zoom = Math.max(0.4, (+(b.style.zoom || 1)) * Math.max(0.4, (fin - r.left) / r.width)).toFixed(4);
+            }
         }
     }
 
@@ -1471,7 +1492,7 @@
     const isoler = f => { try { f(); } catch (e) { console.error('[CCC personnalisation]', e); } };
 
     function rendre() {
-        if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); isoler(ajusterTableau); }
+        if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); isoler(ajusterTableau); isoler(ajusterBoutons); }
         else if (extId || blocId) isoler(rendreFiche);
         else if (jeuId) isoler(rendreListeExtensions);
     }
@@ -1486,7 +1507,7 @@
         if (estCommande) {
             document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
             // Fenêtre redimensionnée, zoom de Chrome changé, polices arrivées
-            addEventListener('resize', () => isoler(ajusterTableau));
+            addEventListener('resize', () => { isoler(ajusterTableau); isoler(ajusterBoutons); });
             document.fonts.ready.then(() => isoler(ajusterTableau));
         }
         if (!estCommande && !jeuId) return;
