@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.15.2
+// @version      1.16.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
 // @match        https://www.cccgrading.com/*/admin*
 // @run-at       document-start
@@ -1487,6 +1487,17 @@
         }, 200);
     }
 
+    // ========= GRADEREPORT : LABEL CHOISI = OUTIL DÉPLACEMENT =========
+    // Avec un outil de dessin ou de bordure actif, cliquer un label le pose sans pouvoir le bouger.
+    // On repasse d'abord sur l'outil déplacement : le CMS sélectionne alors le label posé, prêt à être placé
+    function activerLabelDeplacement() {
+        document.addEventListener('click', e => {
+            const label = e.target.closest?.('[data-report-label], [data-report-text]');
+            const deplacer = label?.closest('.report')?.querySelector('[data-tool-move]');
+            if (deplacer && !deplacer.disabled && !deplacer.classList.contains('is-active')) deplacer.click();
+        }, true);
+    }
+
     // ======================= DÉMARRAGE =======================
     // Une fonction en panne ne doit pas bloquer les autres
     const isoler = f => { try { f(); } catch (e) { console.error('[CCC personnalisation]', e); } };
@@ -1502,7 +1513,7 @@
 
     const pret = () => {
         isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(iconePage()));
-        if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) isoler(activerDoubleClic);
+        if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) { isoler(activerDoubleClic); isoler(activerLabelDeplacement); }
         if (liste) activerBulles();
         if (estCommande) {
             document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
