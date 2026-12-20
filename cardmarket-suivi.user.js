@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.42.0
+// @version      1.43.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -2311,6 +2311,26 @@
     return line;
   }
 
+  // Annonces marquées : même tuile que le Shopping Wizard (miniature, extras, état, prix, flags, panier, photo vendeur)
+  function markedTile(mine, names, rows) {
+    const game = location.pathname.split('/')[2];
+    const seller = profileSeller();
+    const cards = mine.map((f) => {
+      const path = (f.product || '').replace(/\/$/, '');
+      const name = names.get(path) || cardName(f);
+      const row = rows.get(f.id);
+      const d = (row && readRow(row)) || {};
+      const input = row && row.querySelector('form [name^="idArticle["]');
+      const offer = Object.assign({
+        id: f.id, price: d.price != null ? d.price : f.price, priceText: d.priceText || f.priceText, cond: d.cond || f.cond, comment: d.comment || f.comment || '',
+        form: input && input.form, url: ((u) => u.pathname + u.search)(sellerUrl(seller, game, { name: baseName(name), lang: 0, cond: 0 })),
+      }, row ? Object.assign(listingLook(row), { cartHtml: cartButtonHtml(row) }) : {});
+      return { path, name, img: GM_getValue(`img:${path}`, ''), offer };
+    });
+    const total = cards.reduce((n, c) => n + (c.offer.price || 0), 0);
+    return el('div', { className: 'cmf-wz-grid cmf-marked-tile' }, wizTile(game, { seller, cards, count: cards.length, total, rank: 0 }, { noRank: true, noIgnore: true }));
+  }
+
   function renderMarked(flags) {
     const bar = document.querySelector('.cmf-bar');
     const p = pageType();
@@ -2340,7 +2360,7 @@
     box.replaceChildren();
     if (!showMarked) return;
     const names = new Map(GM_getValue('recent', []).concat(favorites()).map((c) => [c.path.replace(/\/$/, ''), c.name]));
-    box.append(...mine.map((f) => markedRow(f, names, rows.get(f.id))),
+    box.append(markedTile(mine, names, rows),
       el('p', { textContent: 'Prix et état : ceux enregistrés au moment du marquage. La liste inclut les annonces masquées par les filtres ou sur une autre page ; celles qui ont disparu du catalogue du vendeur en sont retirées.' }));
   }
 
