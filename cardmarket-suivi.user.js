@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.44.1
+// @version      1.45.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -138,6 +138,8 @@
     const noLang = ourRedirect && ourRedirect.noLang; // ne pas remettre une langue que la page ne propose pas
     if (!noLang && langStr(s.lang) && !url.searchParams.has(p.lang)) { url.searchParams.set(p.lang, langStr(s.lang)); changed = true; }
     if (Number(s.cond) && Number(s.cond) < 7 && !url.searchParams.has(p.cond)) { url.searchParams.set(p.cond, s.cond); changed = true; }
+    // Pages vendeur : plus chères d'abord par défaut
+    if (p.type === 'seller' && !url.searchParams.has('sortBy')) { url.searchParams.set('sortBy', 'price_desc'); changed = true; }
     return changed && redirect(url);
   }
 
@@ -2793,7 +2795,7 @@
   const BLOCK_MIN_PRICE = 5;
   const BLOCKS = [
     ['EX', 'Bloc EX', 'EX-Ruby-Sapphire,EX-Sandstorm,EX-Dragon,EX-Team-Magma-vs-Team-Aqua,EX-Hidden-Legends,EX-FireRed-LeafGreen,EX-Team-Rocket-Returns,EX-Deoxys,EX-Emerald,EX-Unseen-Forces,EX-Delta-Species,EX-Legend-Maker,EX-Holon-Phantoms,EX-Crystal-Guardians,EX-Dragon-Frontiers,EX-Power-Keepers'],
-    ['DP', 'D&P', 'Diamond-Pearl,Mysterious-Treasures,Secret-Wonders,Great-Encounters,Majestic-Dawn,Legends-Awakened,Stormfront,Platinum,Rising-Rivals,Supreme-Victors,Arceus'],
+    ['DP', 'D&P / Plat.', 'Diamond-Pearl,Mysterious-Treasures,Secret-Wonders,Great-Encounters,Majestic-Dawn,Legends-Awakened,Stormfront,Platinum,Rising-Rivals,Supreme-Victors,Arceus'],
     ['HGSS', 'HGSS', 'HeartGold-SoulSilver,Unleashed,Undaunted,Triumphant,Call-of-Legends'],
     ['BW', 'N&B', 'Black-White,Emerging-Powers,Noble-Victories,Next-Destinies,Dark-Explorers,Dragons-Exalted,Dragon-Vault,Boundaries-Crossed,Plasma-Storm,Plasma-Freeze,Plasma-Blast,Legendary-Treasures'],
     ['XY', 'XY', 'XY,Flashfire,Furious-Fists,Phantom-Forces,Primal-Clash,Double-Crisis,Roaring-Skies,Ancient-Origins,BREAKthrough,BREAKpoint,Generations,Fates-Collide,Steam-Siege,Evolutions'],
