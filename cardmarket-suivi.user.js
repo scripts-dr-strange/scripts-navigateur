@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.43.0
+// @version      1.44.0
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -296,7 +296,8 @@
     .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
     .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
     .cmf-paused h2{margin:0 0 2px;font-size:20px}
-    .article-row.cmf-xhide{display:none!important}
+    .article-row.cmf-xhide,.article-row.cmf-bhide{display:none!important}
+    .cmf-blockfilter{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;font-size:12px}.cmf-blockfilter:empty{display:none}.cmf-block-filter{font-size:12px;padding:2px 10px;border:1px solid #ccc;border-radius:4px;background:#fff;color:#333;cursor:pointer}.cmf-block-filter[aria-pressed=true]{background:#5b3fb5;border-color:#5b3fb5;color:#fff}
     .cmf-extras{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:4px;font-size:12px}.cmf-extras label{display:inline-flex;align-items:center;gap:4px}
     .cmf-rules{margin:8px 0;padding:4px 10px;border:1px solid #ccd5e0;border-radius:6px;background:#f7f9fc;font-size:12px}.cmf-rules summary{cursor:pointer;font-weight:600}
     .cmf-rules p{margin:6px 0;color:#666}.cmf-rule-langs{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:6px}.cmf-rule-lang{display:inline-flex;align-items:center;gap:4px}.cmf-rule-row{display:flex;gap:10px;align-items:center;margin-bottom:4px}
@@ -2242,6 +2243,7 @@
         button('Exporter', exportData),
         button('Importer', importData)),
       el('div', { className: 'cmf-extras' }),
+      el('div', { className: 'cmf-blockfilter' }),
       el('div', { className: 'cmf-missing' }));
     if (table) table.before(bar); else anchor.prepend(bar);
     if (s.scroll && !samePage) {
@@ -2787,9 +2789,70 @@
     });
   }
 
+  // Filtres par bloc d'extensions (pages vendeur Pokémon, temporaires) : seules les cartes du bloc et à 5 € ou plus restent visibles
+  const BLOCK_MIN_PRICE = 5;
+  const BLOCKS = [
+    ['EX', 'Bloc EX', 'EX-Ruby-Sapphire,EX-Sandstorm,EX-Dragon,EX-Team-Magma-vs-Team-Aqua,EX-Hidden-Legends,EX-FireRed-LeafGreen,EX-Team-Rocket-Returns,EX-Deoxys,EX-Emerald,EX-Unseen-Forces,EX-Delta-Species,EX-Legend-Maker,EX-Holon-Phantoms,EX-Crystal-Guardians,EX-Dragon-Frontiers,EX-Power-Keepers'],
+    ['DP', 'D&P', 'Diamond-Pearl,Mysterious-Treasures,Secret-Wonders,Great-Encounters,Majestic-Dawn,Legends-Awakened,Stormfront,Platinum,Rising-Rivals,Supreme-Victors,Arceus'],
+    ['HGSS', 'HGSS', 'HeartGold-SoulSilver,Unleashed,Undaunted,Triumphant,Call-of-Legends'],
+    ['BW', 'N&B', 'Black-White,Emerging-Powers,Noble-Victories,Next-Destinies,Dark-Explorers,Dragons-Exalted,Dragon-Vault,Boundaries-Crossed,Plasma-Storm,Plasma-Freeze,Plasma-Blast,Legendary-Treasures'],
+    ['XY', 'XY', 'XY,Flashfire,Furious-Fists,Phantom-Forces,Primal-Clash,Double-Crisis,Roaring-Skies,Ancient-Origins,BREAKthrough,BREAKpoint,Generations,Fates-Collide,Steam-Siege,Evolutions'],
+  ];
+  let blockFilter = null; // clé du filtre actif, jamais mémorisée
+  let recentSlugs = null; // extensions Épée et Bouclier et suivantes, lues sur la liste des extensions Cardmarket
+  async function loadRecentSlugs() {
+    const saved = GM_getValue('recentslugs', null);
+    if (saved && Date.now() - saved.at < 7 * 864e5) { recentSlugs = new Set(saved.list); return; }
+    const res = await fetch(`/${langPrefix()}/Pokemon/Expansions`, { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const slugs = [...new Set([...doc.querySelectorAll('a[href*="/Pokemon/Expansions/"]')].map((a) => a.getAttribute('href').split('/').pop()).filter(Boolean))];
+    const i = slugs.indexOf('Sword-Shield'); // la liste est du plus récent au plus ancien
+    if (i < 1) throw new Error('liste des extensions illisible');
+    recentSlugs = new Set(slugs.slice(0, i + 1));
+    GM_setValue('recentslugs', { at: Date.now(), list: [...recentSlugs] });
+  }
+  const rowExpansion = (row) => { const a = row.querySelector('.expansion-symbol[href]'); return a ? a.getAttribute('href').split('/').pop().split('?')[0] : ''; };
+  function renderBlockFilter() {
+    const box = document.querySelector('.cmf-blockfilter');
+    const p = pageType();
+    if (!box) return;
+    const here = p && p.type === 'seller' && location.pathname.split('/')[2] === 'Pokemon';
+    if (!here) { box.replaceChildren(); document.querySelectorAll('.cmf-bhide').forEach((r) => r.classList.remove('cmf-bhide')); return; }
+    const entries = [...BLOCKS.map(([k, label]) => [k, label]), ['recent', 'Tout sauf récent']];
+    const sig = String(blockFilter);
+    if (box.dataset.sig !== sig || !box.firstChild) {
+      box.dataset.sig = sig;
+      box.replaceChildren(el('strong', { textContent: 'Blocs :' }), ...entries.map(([k, label]) => {
+        const b = button(label, async () => {
+          blockFilter = blockFilter === k ? null : k;
+          if (blockFilter === 'recent' && !recentSlugs) {
+            b.textContent = 'Chargement...';
+            try { await loadRecentSlugs(); } catch (e) { blockFilter = null; b.textContent = `Échec (${e.message})`; setTimeout(renderAll, 2500); return; }
+          }
+          renderAll();
+        }, 'cmf-block-filter');
+        b.setAttribute('aria-pressed', blockFilter === k);
+        b.title = k === 'recent' ? `Masque les extensions Épée et Bouclier et suivantes, et les cartes à moins de ${BLOCK_MIN_PRICE} €` : `Seulement ce bloc, hors cartes à moins de ${BLOCK_MIN_PRICE} €`;
+        return b;
+      }), el('span', { textContent: blockFilter ? `cartes à moins de ${BLOCK_MIN_PRICE} € masquées` : '' }));
+    }
+    const slugs = blockFilter && blockFilter !== 'recent' ? new Set(BLOCKS.find((b) => b[0] === blockFilter)[2].split(',')) : null;
+    document.querySelectorAll('.article-row:not(.cmf-ghost)').forEach((r) => {
+      let hide = false;
+      if (blockFilter) {
+        const exp = rowExpansion(r);
+        const d = readRow(r);
+        hide = (d && d.price != null && d.price < BLOCK_MIN_PRICE) || (slugs ? !slugs.has(exp) : !!(recentSlugs && recentSlugs.has(exp)));
+      }
+      r.classList.toggle('cmf-bhide', hide);
+    });
+  }
+
   function renderAll() {
     buildBar();
     renderExtraFilter();
+    renderBlockFilter();
     if (document.readyState !== 'loading') renderProductExtras();
     const rows = [...document.querySelectorAll('.article-row:not(.cmf-ghost)')];
     const visibleIds = new Set(rows.map((r) => r.id.replace(/\D/g, '')));
