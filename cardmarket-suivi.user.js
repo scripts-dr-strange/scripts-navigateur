@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cardmarket - Suivi des offres + filtres par défaut
 // @namespace    raf.cardmarket
-// @version      1.44.0
+// @version      1.44.1
 // @description  Flags sur les offres, alerte si prix/état modifié, filtres par défaut, cartes favorites, messages types, galerie des photos reçues
 // @match        https://www.cardmarket.com/*
 // @run-at       document-start
@@ -296,7 +296,7 @@
     .cmf-paused{flex:0 0 25%;min-width:200px;box-sizing:border-box}
     .cmf-paused .cmf-zone{background:#f6f6f6;border-color:#b9b9b9}
     .cmf-paused h2{margin:0 0 2px;font-size:20px}
-    .article-row.cmf-xhide,.article-row.cmf-bhide{display:none!important}
+    .article-row.cmf-xhide{display:none!important}
     .cmf-blockfilter{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;font-size:12px}.cmf-blockfilter:empty{display:none}.cmf-block-filter{font-size:12px;padding:2px 10px;border:1px solid #ccc;border-radius:4px;background:#fff;color:#333;cursor:pointer}.cmf-block-filter[aria-pressed=true]{background:#5b3fb5;border-color:#5b3fb5;color:#fff}
     .cmf-extras{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:4px;font-size:12px}.cmf-extras label{display:inline-flex;align-items:center;gap:4px}
     .cmf-rules{margin:8px 0;padding:4px 10px;border:1px solid #ccd5e0;border-radius:6px;background:#f7f9fc;font-size:12px}.cmf-rules summary{cursor:pointer;font-weight:600}
@@ -2798,55 +2798,77 @@
     ['BW', 'N&B', 'Black-White,Emerging-Powers,Noble-Victories,Next-Destinies,Dark-Explorers,Dragons-Exalted,Dragon-Vault,Boundaries-Crossed,Plasma-Storm,Plasma-Freeze,Plasma-Blast,Legendary-Treasures'],
     ['XY', 'XY', 'XY,Flashfire,Furious-Fists,Phantom-Forces,Primal-Clash,Double-Crisis,Roaring-Skies,Ancient-Origins,BREAKthrough,BREAKpoint,Generations,Fates-Collide,Steam-Siege,Evolutions'],
   ];
-  let blockFilter = null; // clé du filtre actif, jamais mémorisée
-  let recentSlugs = null; // extensions Épée et Bouclier et suivantes, lues sur la liste des extensions Cardmarket
-  async function loadRecentSlugs() {
-    const saved = GM_getValue('recentslugs', null);
-    if (saved && Date.now() - saved.at < 7 * 864e5) { recentSlugs = new Set(saved.list); return; }
-    const res = await fetch(`/${langPrefix()}/Pokemon/Expansions`, { credentials: 'same-origin', cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    const slugs = [...new Set([...doc.querySelectorAll('a[href*="/Pokemon/Expansions/"]')].map((a) => a.getAttribute('href').split('/').pop()).filter(Boolean))];
-    const i = slugs.indexOf('Sword-Shield'); // la liste est du plus récent au plus ancien
-    if (i < 1) throw new Error('liste des extensions illisible');
-    recentSlugs = new Set(slugs.slice(0, i + 1));
-    GM_setValue('recentslugs', { at: Date.now(), list: [...recentSlugs] });
+  // Le filtre est appliqué par Cardmarket lui-même (idExpansions + minPrice dans l'adresse) : il porte sur tout le stock du vendeur
+  const baseOf = (t) => t.replace(/\s*\(\d+\)\s*$/, '').trim();
+  let expMap = null; // [{ n: nom, s: identifiant d'adresse }], du plus récent au plus ancien, dans la langue du site
+  let expLoading = false;
+  async function loadExpansions() {
+    if (expMap || expLoading) return;
+    const key = `expmap:${langPrefix()}`;
+    const saved = GM_getValue(key, null);
+    if (saved && Date.now() - saved.at < 7 * 864e5) { expMap = saved.list; return; }
+    expLoading = true;
+    try {
+      const res = await fetch(`/${langPrefix()}/Pokemon/Expansions`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+      const seen = new Set();
+      const list = [];
+      doc.querySelectorAll('a[href*="/Pokemon/Expansions/"]').forEach((a) => {
+        const sl = a.getAttribute('href').split('/').pop();
+        const n = text(a);
+        if (sl && n && !seen.has(sl)) { seen.add(sl); list.push({ n, s: sl }); }
+      });
+      if (!list.some((e) => e.s === 'Sword-Shield')) throw new Error('liste des extensions illisible');
+      expMap = list;
+      GM_setValue(key, { at: Date.now(), list });
+    } catch (e) { expMap = null; } finally { expLoading = false; }
+    renderAll();
   }
-  const rowExpansion = (row) => { const a = row.querySelector('.expansion-symbol[href]'); return a ? a.getAttribute('href').split('/').pop().split('?')[0] : ''; };
+  const filterForm = () => [...document.forms].find((f) => f.elements['idExpansions[]']);
+  // Identifiants Cardmarket des extensions du vendeur, par bloc
+  function blockIds() {
+    const fm = filterForm();
+    if (!fm || !expMap) return null;
+    const byName = new Map(expMap.map((e) => [e.n.toLowerCase(), e.s]));
+    const cut = expMap.findIndex((e) => e.s === 'Sword-Shield');
+    const recent = new Set(expMap.slice(0, cut + 1).map((e) => e.s));
+    const mine = [...fm.elements['idExpansions[]'].options].map((o) => ({ id: o.value, slug: byName.get(baseOf(o.text).toLowerCase()) })).filter((o) => o.slug);
+    const out = {};
+    BLOCKS.forEach(([k, , slugs]) => { const set = new Set(slugs.split(',')); out[k] = mine.filter((o) => set.has(o.slug)).map((o) => o.id); });
+    out.recent = mine.filter((o) => !recent.has(o.slug)).map((o) => o.id);
+    return out;
+  }
+  const sameIds = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  function applyBlock(ids) {
+    const url = new URL(location.href);
+    ['site', 'page'].forEach((k) => url.searchParams.delete(k));
+    if (ids) { url.searchParams.set('idExpansions', ids.join(',')); url.searchParams.set('minPrice', String(BLOCK_MIN_PRICE)); } else { url.searchParams.delete('idExpansions'); url.searchParams.delete('minPrice'); }
+    location.assign(url.href);
+  }
   function renderBlockFilter() {
     const box = document.querySelector('.cmf-blockfilter');
     const p = pageType();
     if (!box) return;
-    const here = p && p.type === 'seller' && location.pathname.split('/')[2] === 'Pokemon';
-    if (!here) { box.replaceChildren(); document.querySelectorAll('.cmf-bhide').forEach((r) => r.classList.remove('cmf-bhide')); return; }
+    const here = p && p.type === 'seller' && location.pathname.split('/')[2] === 'Pokemon' && filterForm();
+    if (!here) { box.replaceChildren(); return; }
+    if (!expMap) { loadExpansions(); }
+    const ids = blockIds();
+    const cur = (new URL(location.href).searchParams.get('idExpansions') || '').split(',').filter(Boolean);
+    const sig = JSON.stringify([!!ids, cur, ids && Object.keys(ids).map((k) => ids[k].length)]);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
     const entries = [...BLOCKS.map(([k, label]) => [k, label]), ['recent', 'Tout sauf récent']];
-    const sig = String(blockFilter);
-    if (box.dataset.sig !== sig || !box.firstChild) {
-      box.dataset.sig = sig;
-      box.replaceChildren(el('strong', { textContent: 'Blocs :' }), ...entries.map(([k, label]) => {
-        const b = button(label, async () => {
-          blockFilter = blockFilter === k ? null : k;
-          if (blockFilter === 'recent' && !recentSlugs) {
-            b.textContent = 'Chargement...';
-            try { await loadRecentSlugs(); } catch (e) { blockFilter = null; b.textContent = `Échec (${e.message})`; setTimeout(renderAll, 2500); return; }
-          }
-          renderAll();
-        }, 'cmf-block-filter');
-        b.setAttribute('aria-pressed', blockFilter === k);
-        b.title = k === 'recent' ? `Masque les extensions Épée et Bouclier et suivantes, et les cartes à moins de ${BLOCK_MIN_PRICE} €` : `Seulement ce bloc, hors cartes à moins de ${BLOCK_MIN_PRICE} €`;
-        return b;
-      }), el('span', { textContent: blockFilter ? `cartes à moins de ${BLOCK_MIN_PRICE} € masquées` : '' }));
-    }
-    const slugs = blockFilter && blockFilter !== 'recent' ? new Set(BLOCKS.find((b) => b[0] === blockFilter)[2].split(',')) : null;
-    document.querySelectorAll('.article-row:not(.cmf-ghost)').forEach((r) => {
-      let hide = false;
-      if (blockFilter) {
-        const exp = rowExpansion(r);
-        const d = readRow(r);
-        hide = (d && d.price != null && d.price < BLOCK_MIN_PRICE) || (slugs ? !slugs.has(exp) : !!(recentSlugs && recentSlugs.has(exp)));
-      }
-      r.classList.toggle('cmf-bhide', hide);
-    });
+    box.replaceChildren(el('strong', { textContent: 'Blocs :' }), ...entries.map(([k, label]) => {
+      const mine = ids ? ids[k] : [];
+      const active = !!ids && cur.length > 0 && sameIds(cur, mine);
+      const b = button(label, () => applyBlock(active ? null : mine), 'cmf-block-filter');
+      b.disabled = !ids || (!mine.length && !active);
+      b.setAttribute('aria-pressed', active);
+      b.title = !ids ? 'Chargement de la liste des extensions...' : !mine.length ? 'Aucune carte de ce bloc chez ce vendeur'
+        : `${k === 'recent' ? 'Masque Épée et Bouclier et les extensions suivantes' : 'Seulement ce bloc'}, cartes à moins de ${BLOCK_MIN_PRICE} € exclues (filtre Cardmarket, tout le stock du vendeur)`;
+      return b;
+    }), el('span', { textContent: 'Filtre appliqué par Cardmarket sur tout le stock ; recliquer pour l\'enlever' }));
   }
 
   function renderAll() {
