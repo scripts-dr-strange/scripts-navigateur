@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.18.2
+// @version      1.18.3
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Sur la préprod : apparence seulement, et une barre bleue en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
 // @match        https://preprod.cccgrading.com/*
@@ -22,7 +22,11 @@
 const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
 // Icône d'onglet de la préprod : barre verticale bleue à gauche de l'icône habituelle (adresse data: ou image du site)
+// Logo CCC (forme seule), utilisé par la préprod et par les icônes du CMS
+const LOGO_CCC = 'M240,47.57a4.39,4.39,0,0,1,3,4.18v39.8c0,2.15-.11,2.26-2.21,2.26H212.32c-2,0-2.12-.16-2.13-2.08,0-6.45-.05-12.89-.05-19.33,0-.88-.21-1.17-1.46-1.57l-18.3-6c-2-.84-2.71-.79-3.67.53l-42.83,58.9c-2.43,3.34-2.43,3.32,0,6.69l43,59a2.24,2.24,0,0,0,2.48.78q9.14-3,18.16-5.93a3.84,3.84,0,0,0,2.66-3.63c0-5.92,0-11.84,0-17.75,0-1.94.17-2.1,2.12-2.1H241c2,0,2.1.14,2.1,2.11V204.2a3.53,3.53,0,0,1-2.44,3.36L94.62,255c-1.89.61-2.17.54-3.4-1.14L1.71,130.76c-2.3-3.16-2.28-3.17.06-6.4,0,0,88.54-121.58,89.59-123s1.5-1.54,3.13-1ZM102.9,217.5a1.61,1.61,0,0,0,2,.49c3.31-.93,6.58-2,10-3.05-.44-.61-.75-1.06-1.08-1.5L53.27,130.19c-1.76-2.42-1.77-2.77,0-5.16L115,40.19c-3-1-5.83-1.9-8.7-2.77-2.52-.76-3-.59-4.52,1.48L38.92,125.19c-1.39,1.92-1.42,2.73,0,4.68ZM157,201.11,105.57,130.3c-1.87-2.58-1.87-2.84,0-5.36L157.1,54l-11.18-3.63a.62.62,0,0,0-.7.23l-54.3,74.58c-1.41,1.94-1.42,2.84,0,4.8l53.91,74a1.33,1.33,0,0,0,1.83.59Z';
 const BLEU_PREPROD = '#2f86b5';
+// Logo tricolore du site, redessiné en vecteur d'après son favicon (bandes bleue, blanche, rouge sur le logo noir)
+const LOGO_TRICOLORE = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 243.07 255.32"><path d="${LOGO_CCC}"/><path fill="#005f93" d="M4 124.7L74.2 29.1L99.1 36.6L34.3 125.3Z"/><path fill="#fff" d="M57.7 124.7L114.6 46.9L139.7 50.4L82.2 126Z"/><path fill="#920000" d="M109 124.7L157.3 57.9L183.8 63.8L139.4 124.7Z"/></svg>`)}`;
 const iconePreprod = adresse => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="46" height="240" rx="23" fill="${BLEU_PREPROD}"/><image href="${adresse.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" x="62" width="178" height="240"/></svg>`)}`;
 
 // ======================= BARRE PRÉPROD =======================
@@ -63,19 +67,19 @@ const iconePreprod = adresse => `data:image/svg+xml,${encodeURIComponent(`<svg x
             document.body.append(barre);
         }
         parcourir(document.body);
-        // Site client : son icône d'onglet reçoit la barre bleue (sur le CMS, le reste du script s'en charge)
+        // Site client : logo tricolore du site, avec la barre bleue (sur le CMS, le reste du script s'en charge)
         if (!/^\/[a-z]{2}\/admin/.test(location.pathname)) {
-            const lien = [...document.querySelectorAll('link[rel~="icon"]')].pop();
-            fetch(lien?.href || '/favicon.ico').then(r => (r.ok ? r.blob() : Promise.reject(r.status))).then(image => new Promise(ok => {
-                const lecteur = new FileReader();
-                lecteur.onload = () => ok(lecteur.result);
-                lecteur.readAsDataURL(image);
-            })).then(adresse => {
-                document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
+            const poser = () => {
+                const voulu = iconePreprod(LOGO_TRICOLORE), liens = [...document.querySelectorAll('link[rel~="icon"]')];
+                if (liens.length === 1 && liens[0].href === voulu) return;
+                liens.forEach(l => l.remove());
                 const nouveau = document.createElement('link');
-                Object.assign(nouveau, { rel: 'icon', href: iconePreprod(adresse) });
+                Object.assign(nouveau, { rel: 'icon', href: voulu });
                 document.head.append(nouveau);
-            }).catch(e => console.error('[CCC préprod] icône', e));
+            };
+            poser();
+            // Le site peut remettre son icône en changeant de page sans recharger
+            new MutationObserver(poser).observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
         }
         // Une classe changée sur un parent (en-tête qui se fixe au défilement) peut fixer ses enfants : tout son contenu est revu
         let aRevoir = new Set(), prevu = false;
@@ -1314,7 +1318,6 @@ const iconePreprod = adresse => `data:image/svg+xml,${encodeURIComponent(`<svg x
     };
 
     // Logo CCC (tracé SVG officiel, zone de 243.07 x 255.32)
-    const LOGO_CCC = 'M240,47.57a4.39,4.39,0,0,1,3,4.18v39.8c0,2.15-.11,2.26-2.21,2.26H212.32c-2,0-2.12-.16-2.13-2.08,0-6.45-.05-12.89-.05-19.33,0-.88-.21-1.17-1.46-1.57l-18.3-6c-2-.84-2.71-.79-3.67.53l-42.83,58.9c-2.43,3.34-2.43,3.32,0,6.69l43,59a2.24,2.24,0,0,0,2.48.78q9.14-3,18.16-5.93a3.84,3.84,0,0,0,2.66-3.63c0-5.92,0-11.84,0-17.75,0-1.94.17-2.1,2.12-2.1H241c2,0,2.1.14,2.1,2.11V204.2a3.53,3.53,0,0,1-2.44,3.36L94.62,255c-1.89.61-2.17.54-3.4-1.14L1.71,130.76c-2.3-3.16-2.28-3.17.06-6.4,0,0,88.54-121.58,89.59-123s1.5-1.54,3.13-1ZM102.9,217.5a1.61,1.61,0,0,0,2,.49c3.31-.93,6.58-2,10-3.05-.44-.61-.75-1.06-1.08-1.5L53.27,130.19c-1.76-2.42-1.77-2.77,0-5.16L115,40.19c-3-1-5.83-1.9-8.7-2.77-2.52-.76-3-.59-4.52,1.48L38.92,125.19c-1.39,1.92-1.42,2.73,0,4.68ZM157,201.11,105.57,130.3c-1.87-2.58-1.87-2.84,0-5.36L157.1,54l-11.18-3.63a.62.62,0,0,0-.7.23l-54.3,74.58c-1.41,1.94-1.42,2.84,0,4.8l53.91,74a1.33,1.33,0,0,0,1.83.59Z';
     // Hauteur du logo dans le rond de 64 px
     const HAUTEUR_LOGO = 40;
     // Épaisseur de la ligne de statut, en px sur 64
