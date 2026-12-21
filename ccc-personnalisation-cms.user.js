@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.16.0
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport
+// @version      1.17.0
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Fonctionne aussi sur la préprod, signalée par une bande rouge
 // @match        https://www.cccgrading.com/*/admin*
+// @match        https://preprod.cccgrading.com/*/admin*
 // @run-at       document-start
 // @noframes
 // @grant        GM_getValue
@@ -18,8 +19,29 @@
 // @downloadURL  https://raw.githubusercontent.com/scripts-dr-strange/scripts-navigateur/main/ccc-personnalisation-cms.user.js
 // ==/UserScript==
 
+const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
+
 (function () {
     'use strict';
+
+    // ======================= PRÉPROD =======================
+    // Mêmes commentaires et mêmes droits (Google Sheets) que le site, mais données propres au site gardées à part :
+    // les retards ou la liste des extensions de la préprod ne remplacent pas ceux du vrai site
+    const PREPROD = /^preprod\./.test(location.hostname);
+    const PROPRE_AU_SITE = /^(retards|finsTraitement|jeux)/;
+    const cleSite = cle => (PREPROD && PROPRE_AU_SITE.test(cle) ? `preprod:${cle}` : cle);
+    const GM_getValue = (cle, defaut) => CCC_GM[0](cleSite(cle), defaut);
+    const GM_setValue = (cle, valeur) => CCC_GM[1](cleSite(cle), valeur);
+    const GM_addValueChangeListener = (cle, rappel) => CCC_GM[2](cleSite(cle), rappel);
+
+    function poserBandePreprod() {
+        if (!PREPROD || document.getElementById('ccc-cms-preprod') || !document.body) return;
+        const bande = document.createElement('div');
+        bande.id = 'ccc-cms-preprod';
+        bande.textContent = 'Preprod';
+        bande.style.cssText = 'position:fixed;top:26px;left:-52px;width:190px;transform:rotate(-45deg);z-index:2147483647;background:#e02424;color:#fff;text-align:center;font:700 14px/28px sans-serif;letter-spacing:2px;text-transform:uppercase;box-shadow:0 2px 8px #0006;pointer-events:none;';
+        document.body.append(bande);
+    }
 
     // ======================= RÉGLAGES =======================
     const ARRONDI = '5px';              // coins des boutons, champs et petites zones
@@ -1512,6 +1534,7 @@
     if (liste) pageListe().catch(e => console.error('[CCC personnalisation]', e));
 
     const pret = () => {
+        poserBandePreprod();
         isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(iconePage()));
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) { isoler(activerDoubleClic); isoler(activerLabelDeplacement); }
         if (liste) activerBulles();
