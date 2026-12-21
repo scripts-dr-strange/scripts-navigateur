@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.18.1
+// @version      1.18.2
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Sur la préprod : apparence seulement, et une barre bleue en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
 // @match        https://preprod.cccgrading.com/*
@@ -21,6 +21,10 @@
 
 const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
+// Icône d'onglet de la préprod : barre verticale bleue à gauche de l'icône habituelle (adresse data: ou image du site)
+const BLEU_PREPROD = '#2f86b5';
+const iconePreprod = adresse => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="46" height="240" rx="23" fill="${BLEU_PREPROD}"/><image href="${adresse.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" x="62" width="178" height="240"/></svg>`)}`;
+
 // ======================= BARRE PRÉPROD =======================
 // Sur toute la préprod (CMS et site client) : barre bleue en haut. La page est décalée d'autant, y compris ses en-têtes
 // fixes, pour que la barre ne cache rien
@@ -32,7 +36,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     style.textContent = `
         html { margin-top: ${HAUTEUR}px !important; }
         #ccc-preprod { position: fixed; top: 0; left: 8px; right: 8px; height: ${HAUTEUR - 4}px; z-index: 2147483647; box-sizing: border-box;
-            display: flex; align-items: center; justify-content: center; border-radius: 0 0 10px 10px; background: #2f86b5;
+            display: flex; align-items: center; justify-content: center; border-radius: 0 0 10px 10px; background: ${BLEU_PREPROD};
             color: #fff; font: 600 12px/1 Poppins, "Source Sans Pro", sans-serif; letter-spacing: .12em; text-transform: uppercase;
             box-shadow: 0 2px 8px #0003; pointer-events: none; }
         `;
@@ -59,6 +63,20 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
             document.body.append(barre);
         }
         parcourir(document.body);
+        // Site client : son icône d'onglet reçoit la barre bleue (sur le CMS, le reste du script s'en charge)
+        if (!/^\/[a-z]{2}\/admin/.test(location.pathname)) {
+            const lien = [...document.querySelectorAll('link[rel~="icon"]')].pop();
+            fetch(lien?.href || '/favicon.ico').then(r => (r.ok ? r.blob() : Promise.reject(r.status))).then(image => new Promise(ok => {
+                const lecteur = new FileReader();
+                lecteur.onload = () => ok(lecteur.result);
+                lecteur.readAsDataURL(image);
+            })).then(adresse => {
+                document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
+                const nouveau = document.createElement('link');
+                Object.assign(nouveau, { rel: 'icon', href: iconePreprod(adresse) });
+                document.head.append(nouveau);
+            }).catch(e => console.error('[CCC préprod] icône', e));
+        }
         // Une classe changée sur un parent (en-tête qui se fixe au défilement) peut fixer ses enfants : tout son contenu est revu
         let aRevoir = new Set(), prevu = false;
         new MutationObserver(liste => {
@@ -1408,7 +1426,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
     function poserIconeOnglet(adresse) {
         document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
-        document.head.append(creer('link', { rel: 'icon', href: adresse }));
+        document.head.append(creer('link', { rel: 'icon', href: PREPROD ? iconePreprod(adresse) : adresse }));
     }
 
     // Icônes des autres pages : dessins de CCC (SVG), centrés dans un carré. Le noir passe en blanc si le Mac est en mode sombre.
