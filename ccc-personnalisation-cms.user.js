@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.17.1
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Fonctionne aussi sur la préprod, signalée par une barre rouge en haut de toutes ses pages
+// @version      1.18.0
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Sur la préprod : apparence seulement, et une barre bleue en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
 // @match        https://preprod.cccgrading.com/*
 // @run-at       document-start
@@ -22,7 +22,7 @@
 const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
 // ======================= BARRE PRÉPROD =======================
-// Sur toute la préprod (CMS et site client) : barre rouge en haut. La page est décalée d'autant, y compris ses en-têtes
+// Sur toute la préprod (CMS et site client) : barre bleue en haut. La page est décalée d'autant, y compris ses en-têtes
 // fixes, pour que la barre ne cache rien
 (function () {
     'use strict';
@@ -32,10 +32,10 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     style.textContent = `
         html { margin-top: ${HAUTEUR}px !important; }
         #ccc-preprod { position: fixed; top: 0; left: 8px; right: 8px; height: ${HAUTEUR - 4}px; z-index: 2147483647; box-sizing: border-box;
-            display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 0 0 10px 10px; background: #e02424;
+            display: flex; align-items: center; justify-content: center; border-radius: 0 0 10px 10px; background: #2f86b5;
             color: #fff; font: 600 12px/1 Poppins, "Source Sans Pro", sans-serif; letter-spacing: .12em; text-transform: uppercase;
             box-shadow: 0 2px 8px #0003; pointer-events: none; }
-        #ccc-preprod::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #fff; }`;
+        `;
     (document.head || document.documentElement).append(style);
 
     // En-têtes et bandeaux fixes ou collants : descendus sous la barre, remis en place s'ils ne le sont plus
@@ -85,8 +85,8 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     if (!/^\/[a-z]{2}\/admin/.test(location.pathname)) return;
 
     // ======================= PRÉPROD =======================
-    // Mêmes commentaires et mêmes droits (Google Sheets) que le site, mais données propres au site gardées à part :
-    // les retards ou la liste des extensions de la préprod ne remplacent pas ceux du vrai site
+    // Apparence seulement : ni commentaires, ni droits, ni retards, ni garanties, ni scans (voir PREPROD plus bas).
+    // Par sécurité, ce qu'elle mémoriserait quand même est gardé à part du vrai site
     const PREPROD = /^preprod\./.test(location.hostname);
     const PROPRE_AU_SITE = /^(retards|finsTraitement|jeux)/;
     const cleSite = cle => (PREPROD && PROPRE_AU_SITE.test(cle) ? `preprod:${cle}` : cle);
@@ -798,7 +798,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
             const tr = bouton.closest('tr');
             if (!tr.querySelector('.card-number')) continue;
             // Une carte refusée n'a pas d'indicateur
-            const oui = !tr.classList.contains('card-rejected') && aScan(tr);
+            const oui = !PREPROD && !tr.classList.contains('card-rejected') && aScan(tr);
             poser(bouton.parentElement, ':scope > .ccc-cms-mousse', String(oui), () => {
                 if (!oui) return null;
                 const e = creer('i', { className: 'ccc-cms-mousse' });
@@ -1054,7 +1054,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
             const finir = () => { clearTimeout(secours); table.classList.remove('ccc-cms-relit'); };
             unsafeWindow.jQuery(table).on('preXhr.dt', () => { table.classList.add('ccc-cms-relit'); clearTimeout(secours); secours = setTimeout(finir, ATTENTE_MAX_MS); }).on('draw.dt error.dt', finir);
             // Après la liste, pour ne pas la ralentir. Droits relus dans le Sheets avant toute vérification
-            if (chemin === '/admin/ecommerce/orders') actualiser().then(() => { majRetards(zone); if (retards) return verifierRetards(); }).catch(e => console.error('[CCC personnalisation]', e));
+            if (chemin === '/admin/ecommerce/orders' && !PREPROD) actualiser().then(() => { majRetards(zone); if (retards) return verifierRetards(); }).catch(e => console.error('[CCC personnalisation]', e));
         } finally { devoiler(); }
     }
 
@@ -1576,6 +1576,11 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     const isoler = f => { try { f(); } catch (e) { console.error('[CCC personnalisation]', e); } };
 
     function rendre() {
+        // Préprod : apparence seulement, aucune vérification ni lecture du Sheets
+        if (PREPROD) {
+            if (estCommande) { document.documentElement.classList.add('ccc-cms-super-admin'); isoler(rendreScans); isoler(ajusterTableau); isoler(ajusterBoutons); }
+            return;
+        }
         if (estCommande) { document.documentElement.classList.toggle('ccc-cms-super-admin', peutEcrire('superAdmin')); isoler(titrerOnglet); isoler(rendreCommande); isoler(ajusterTableau); isoler(ajusterBoutons); }
         else if (extId || blocId) isoler(rendreFiche);
         else if (jeuId) isoler(rendreListeExtensions);
@@ -1589,7 +1594,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) { isoler(activerDoubleClic); isoler(activerLabelDeplacement); }
         if (liste) activerBulles();
         if (estCommande) {
-            document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
+            if (!PREPROD) document.addEventListener('submit', e => isoler(() => rappelerIndicateur(e)));
             // Fenêtre redimensionnée, zoom de Chrome changé, polices arrivées
             addEventListener('resize', () => { isoler(ajusterTableau); isoler(ajusterBoutons); });
             document.fonts.ready.then(() => isoler(ajusterTableau));
@@ -1597,6 +1602,11 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
         if (!estCommande && !jeuId) return;
         activerBulles();
         rendre();
+        if (PREPROD) {
+            let prevuPreprod = false;
+            new MutationObserver(() => { if (!prevuPreprod) { prevuPreprod = true; setTimeout(() => { prevuPreprod = false; rendre(); }, 16); } }).observe(document.body, { childList: true, subtree: true });
+            return;
+        }
         actualiser();
         if (jeuId) trouverJeu().then(rendre).catch(e => console.error('[CCC personnalisation]', e));
         // Fenêtre de notation, lignes de cartes ou d'extensions redessinées par le CMS
