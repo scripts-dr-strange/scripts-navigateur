@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.17.0
-// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Fonctionne aussi sur la préprod, signalée par une bande rouge
+// @version      1.17.1
+// @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Fonctionne aussi sur la préprod, signalée par une barre rouge en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
-// @match        https://preprod.cccgrading.com/*/admin*
+// @match        https://preprod.cccgrading.com/*
 // @run-at       document-start
 // @noframes
 // @grant        GM_getValue
@@ -21,8 +21,68 @@
 
 const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
+// ======================= BARRE PRÉPROD =======================
+// Sur toute la préprod (CMS et site client) : barre rouge en haut. La page est décalée d'autant, y compris ses en-têtes
+// fixes, pour que la barre ne cache rien
 (function () {
     'use strict';
+    if (!/^preprod\./.test(location.hostname)) return;
+    const HAUTEUR = 30;   // place réservée en haut de la page, en px
+    const style = document.createElement('style');
+    style.textContent = `
+        html { margin-top: ${HAUTEUR}px !important; }
+        #ccc-preprod { position: fixed; top: 0; left: 8px; right: 8px; height: ${HAUTEUR - 4}px; z-index: 2147483647; box-sizing: border-box;
+            display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 0 0 10px 10px; background: #e02424;
+            color: #fff; font: 600 12px/1 Poppins, "Source Sans Pro", sans-serif; letter-spacing: .12em; text-transform: uppercase;
+            box-shadow: 0 2px 8px #0003; pointer-events: none; }
+        #ccc-preprod::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #fff; }`;
+    (document.head || document.documentElement).append(style);
+
+    // En-têtes et bandeaux fixes ou collants : descendus sous la barre, remis en place s'ils ne le sont plus
+    const decaler = e => {
+        if (e.nodeType !== 1 || e.id === 'ccc-preprod') return;
+        const c = getComputedStyle(e), fixe = c.position === 'fixed' || c.position === 'sticky';
+        if ('cccPreprod' in e.dataset) {
+            if (!fixe) { e.style.top = e.dataset.cccPreprod; delete e.dataset.cccPreprod; }
+            return;
+        }
+        if (!fixe || c.top === 'auto' || parseFloat(c.top) >= HAUTEUR) return;
+        e.dataset.cccPreprod = e.style.top;
+        e.style.setProperty('top', `${parseFloat(c.top) + HAUTEUR}px`, 'important');
+    };
+    const parcourir = racine => { if (racine.nodeType === 1) { decaler(racine); racine.querySelectorAll('*').forEach(decaler); } };
+    const demarrer = () => {
+        if (!document.getElementById('ccc-preprod')) {
+            const barre = document.createElement('div');
+            barre.id = 'ccc-preprod';
+            barre.textContent = 'Preprod';
+            document.body.append(barre);
+        }
+        parcourir(document.body);
+        // Une classe changée sur un parent (en-tête qui se fixe au défilement) peut fixer ses enfants : tout son contenu est revu
+        let aRevoir = new Set(), prevu = false;
+        new MutationObserver(liste => {
+            for (const m of liste) {
+                if (m.type === 'attributes') aRevoir.add(m.target === document.documentElement ? document.body : m.target);
+                else m.addedNodes.forEach(n => aRevoir.add(n));
+            }
+            if (prevu) return;
+            prevu = true;
+            requestAnimationFrame(() => {
+                const lot = aRevoir, dejaVu = p => { for (; p; p = p.parentNode) if (lot.has(p)) return true; return false; };
+                aRevoir = new Set();
+                prevu = false;
+                lot.forEach(n => { if (n.isConnected && !dejaVu(n.parentNode)) parcourir(n); });
+            });
+        }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    };
+    if (document.body) demarrer(); else document.addEventListener('DOMContentLoaded', demarrer, { once: true });
+})();
+
+(function () {
+    'use strict';
+    // Préprod : le site client n'a que la barre ci-dessus, le reste du script ne concerne que le CMS
+    if (!/^\/[a-z]{2}\/admin/.test(location.pathname)) return;
 
     // ======================= PRÉPROD =======================
     // Mêmes commentaires et mêmes droits (Google Sheets) que le site, mais données propres au site gardées à part :
@@ -33,15 +93,6 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     const GM_getValue = (cle, defaut) => CCC_GM[0](cleSite(cle), defaut);
     const GM_setValue = (cle, valeur) => CCC_GM[1](cleSite(cle), valeur);
     const GM_addValueChangeListener = (cle, rappel) => CCC_GM[2](cleSite(cle), rappel);
-
-    function poserBandePreprod() {
-        if (!PREPROD || document.getElementById('ccc-cms-preprod') || !document.body) return;
-        const bande = document.createElement('div');
-        bande.id = 'ccc-cms-preprod';
-        bande.textContent = 'Preprod';
-        bande.style.cssText = 'position:fixed;top:26px;left:-52px;width:190px;transform:rotate(-45deg);z-index:2147483647;background:#e02424;color:#fff;text-align:center;font:700 14px/28px sans-serif;letter-spacing:2px;text-transform:uppercase;box-shadow:0 2px 8px #0006;pointer-events:none;';
-        document.body.append(bande);
-    }
 
     // ======================= RÉGLAGES =======================
     const ARRONDI = '5px';              // coins des boutons, champs et petites zones
@@ -1534,7 +1585,6 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
     if (liste) pageListe().catch(e => console.error('[CCC personnalisation]', e));
 
     const pret = () => {
-        poserBandePreprod();
         isoler(() => estCommande ? colorerOnglet() : poserIconeOnglet(iconePage()));
         if (estCommande || /^\/admin\/cards\/\d+\/edit_grade_report/.test(chemin)) { isoler(activerDoubleClic); isoler(activerLabelDeplacement); }
         if (liste) activerBulles();
