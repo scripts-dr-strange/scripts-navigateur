@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.18.0
+// @version      1.18.1
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Sur la préprod : apparence seulement, et une barre bleue en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
 // @match        https://preprod.cccgrading.com/*
@@ -1158,7 +1158,7 @@ const CCC_GM = [GM_getValue, GM_setValue, GM_addValueChangeListener];
 
     // Réservé aux comptes autorisés pour les commentaires d'extensions
     function majRetards(avant) {
-        const autorise = peutEcrire('series');
+        const autorise = !PREPROD && peutEcrire('series');
         if (autorise && !retards) poserRetards(avant);
         if (!autorise && retards) { retards.bloc.remove(); retards = null; }
     }
