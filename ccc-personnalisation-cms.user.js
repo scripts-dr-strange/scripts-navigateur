@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Personnalisation du CMS
 // @namespace    https://www.cccgrading.com/
-// @version      1.18.3
+// @version      1.19.0
 // @description  Commentaire CMS sur les clients, les extensions et les blocs (partagé entre tous les Macs), commandes en retard, vue d'attente des listes de commandes, de cartes et de clients, Ultra-Express en jaune fluo, coins arrondis, icônes d'onglet, titre d'onglet des commandes, double clic = dernier label dans le GradeReport. Sur la préprod : apparence seulement, et une barre bleue en haut de toutes ses pages
 // @match        https://www.cccgrading.com/*/admin*
 // @match        https://preprod.cccgrading.com/*
@@ -259,6 +259,8 @@ const iconePreprod = adresse => `data:image/svg+xml,${encodeURIComponent(`<svg x
         /* Garantie : en CSS seul, sans texte ajouté dans la case, que d'autres scripts lisent pour le prix */
         td[data-ccc-cms-garantie] { position: relative; }
         td[data-ccc-cms-garantie]::after { content: attr(data-ccc-cms-garantie); position: absolute; left: 5px; top: calc(50% + 8px); padding: 0 5px; border-radius: 7px; background: #2e9e5b; color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; white-space: nowrap; pointer-events: none; }
+        /* Commande : "Message Client" et "Commentaire CCC" à la hauteur de leur texte, sans barre de défilement */
+        fieldset:has(> .order-title) textarea { field-sizing: content; min-height: 52px; }
         .ccc-cms-serre tr > :not(.ccc-cms-hote) { padding-right: 4px !important; }
         .ccc-cms-serre tr > :not(:first-child) { padding-left: 4px !important; }
         .ccc-cms-serre td .label-color { padding-left: 8px !important; padding-right: 8px !important; }
