@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Facture Pennylane
 // @namespace    https://www.cccgrading.com/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Depuis une commande du CMS : crée le client (SIREN vérifié) et le brouillon de facture dans Pennylane, avec une validation à chaque étape.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -60,6 +60,7 @@
     }
 
     const STYLE = `
+    .ccc-fp-bouton{display:block;width:100%;margin-top:15px;border-radius:5px;text-transform:uppercase;white-space:normal}
     .ccc-fp-voile{position:fixed;inset:0;background:rgba(20,28,40,.55);z-index:2147483646;display:flex;align-items:center;justify-content:center;font:14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;color:#222}
     .ccc-fp-boite{background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.3);width:min(720px,94vw);max-height:90vh;display:flex;flex-direction:column}
     .ccc-fp-titre{font-size:17px;font-weight:700;padding:16px 20px 0}
@@ -174,12 +175,15 @@
         return c;
     }
 
+    // Sous le bloc "Client", en bas à gauche de la commande, comme les boutons d'étiquettes.
     function installerBouton() {
         if (document.querySelector('.ccc-fp-bouton')) return;
-        const voisin = document.querySelector('a[href*="/documents/orders/"][href$="/invoice"], a[href*="/orders/invoices/"], a[href*="/documents/orders/"]');
-        if (!voisin) return;
-        const bouton = el('button', { type: 'button', class: 'btn btn-default ccc-fp-bouton', style: 'margin-right:4px', onclick: lancerDepuisCms }, 'CRÉER FACTURE PENNYLANE');
-        voisin.parentNode.insertBefore(bouton, voisin.parentNode.firstChild);
+        const livraison = document.querySelector('.order-shipping-address');
+        const colonne = livraison && livraison.closest('[class*="col-"]');
+        const client = colonne && colonne.previousElementSibling;
+        if (!client) return;
+        client.append(el('button', { type: 'button', class: 'btn btn-default btn-icon ccc-fp-bouton', onclick: lancerDepuisCms },
+            el('i', { class: 'glyphicon glyphicon-file', 'aria-hidden': 'true' }), ' Facture manuelle - Pennylane'));
     }
 
     async function lancerDepuisCms() {
