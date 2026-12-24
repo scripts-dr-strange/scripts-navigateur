@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Facture Pennylane
 // @namespace    https://www.cccgrading.com/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Depuis une commande du CMS : crée le client (SIREN vérifié) et le brouillon de facture dans Pennylane, avec une validation à chaque étape.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -520,26 +520,30 @@
     // ======================= PENNYLANE : LIGNES =======================
     const montant = n => String(arrondi(n)).replace('.', ',');
 
-    // prixCarte et prixAutre rendent un prix unitaire HT ; une seule ligne par type de service et prix (mode de traitement compris)
-    function construireLignes(commande, avecRejetees, { prixCarte, prixAutre, assurance, port }) {
+    // prixCarte et prixAutre rendent un prix unitaire HT ; une ligne par type de service et prix, et le supplément du mode de traitement sur une ligne à part
+    function construireLignes(commande, avecRejetees, { prixCarte, prixMode, prixAutre, assurance, port }) {
         const groupes = new Map();
         const ajouter = (libelle, qte, ht) => {
             const cle = libelle + '|' + ht;
             if (!groupes.has(cle)) groupes.set(cle, { libelle, qte: 0, ht, produit: null });
             groupes.get(cle).qte += qte;
         };
-        const mode = commande.traitement ? ' - ' + commande.traitement : '';
+        const libelleMode = 'Mode de traitement' + (commande.traitement ? ' : ' + commande.traitement : '');
+        const modes = new Map();
         let garantie = 0;
         for (const l of commande.lignes) {
             if (l.rejetee && !avecRejetees) continue;
             if (l.genre === 'carte') {
                 const ht = arrondi(prixCarte(l), 6);
-                ajouter((l.nom === 'Certification' ? 'Certification & Notation' : l.nom) + mode + ' - Pro - ' + montant(ht) + ' € HT', 1, ht);
+                ajouter((l.nom === 'Certification' ? 'Certification & Notation' : l.nom) + ' - Pro - ' + montant(ht), 1, ht);
+                const supp = arrondi(prixMode ? prixMode(l) : 0, 6);
+                if (supp) modes.set(supp, (modes.get(supp) || 0) + 1);
                 garantie += l.garantie || 0;
             } else ajouter(l.genre === 'option' ? 'Option : ' + l.nom : l.nom, l.qte || 1, arrondi(prixAutre(l), 6));
         }
         const lignes = [...groupes.values()];
-        if (garantie) lignes.push({ libelle: 'Garantie de la valeur déclarée', qte: 1, ht: arrondi(garantie / TVA, 6), produit: null });
+        for (const [ht, qte] of modes) lignes.push({ libelle: libelleMode, qte, ht, produit: null });
+        if (garantie) lignes.push({ libelle: 'Garantie VD', qte: 1, ht: arrondi(garantie / TVA, 6), produit: null });
         if (assurance) lignes.push({ libelle: 'Assurance livraison', qte: 1, ht: assurance, produit: null });
         if (port) lignes.push({ libelle: 'Frais de port', qte: 1, ht: port, produit: null });
         return lignes;
@@ -599,7 +603,7 @@
         let regles;
         if (tarif === 'client' || tarif === 'clientSansMode') {
             const sans = tarif === 'clientSansMode';
-            regles = { ...cms, prixCarte: l => l.base + (sans ? 0 : l.supp) };
+            regles = { ...cms, prixCarte: l => l.base, prixMode: sans ? null : l => l.supp };
             const inexpliquees = cartes.filter(l => !l.explique).length;
             if (inexpliquees) alertesTarif.push(inexpliquees + ' carte(s) : le prix de la commande ne correspond pas à la grille actuelle (catégorie ou tarifs modifiés ?). La grille actuelle est appliquée.');
             if (t.sansPrixPropre.length) alertesTarif.push('Pas de prix propre à cette catégorie pour : ' + t.sansPrixPropre.join(', ') + '. Prix public appliqué.');
@@ -613,17 +617,18 @@
             // Custom : tous les éléments de la commande ; les montants lus sur le CMS sont préremplis
             const champs = [];
             const ajouterChamp = (cle, libelle, valeur) => { if (!champs.some(c => c.cle === cle)) champs.push({ cle, libelle, valeur }); };
-            for (const l of cartes) ajouterChamp('carte|' + l.nom, l.nom + ' (sans le mode)', t ? l.base : undefined);
+            for (const l of cartes) ajouterChamp('carte|' + l.nom, l.nom, t ? l.base : undefined);
             if (cartes.length) ajouterChamp('mode', 'Supplément ' + (commande.traitement || 'mode de traitement') + ' par carte', t ? t.supp : undefined);
             for (const l of facturees.filter(l => l.genre !== 'carte')) ajouterChamp('autre|' + l.nom, l.nom, arrondi(l.ttc / TVA, 6));
             const garantie = arrondi(cartes.reduce((s, l) => s + (l.garantie || 0), 0) / TVA, 6);
-            if (garantie) ajouterChamp('garantie', 'Garantie de la valeur déclarée (total)', garantie);
+            if (garantie) ajouterChamp('garantie', 'Garantie VD (total)', garantie);
             ajouterChamp('assurance', 'Assurance livraison', assuranceCms);
             ajouterChamp('port', 'Frais de port', portCms);
             const saisis = await saisirPrix('Tarifs personnalisés', 'Prix unitaires. Mettre 0 pour ne pas facturer un élément.', champs);
             const prix = cle => { const i = champs.findIndex(c => c.cle === cle); return i < 0 ? 0 : saisis[i]; };
             regles = {
-                prixCarte: l => prix('carte|' + l.nom) + prix('mode'),
+                prixCarte: l => prix('carte|' + l.nom),
+                prixMode: () => prix('mode'),
                 prixAutre: l => prix('autre|' + l.nom),
                 assurance: prix('assurance'), port: prix('port')
             };
