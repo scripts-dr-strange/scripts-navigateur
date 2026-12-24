@@ -612,7 +612,7 @@
             const [fixe] = await saisirPrix('Tarif fixe des certifications', 'Prix unitaire, sans supplément de mode.', [{ libelle: 'Certification', valeur: GM_getValue(cle, undefined) }]);
             GM_setValue(cle, fixe);
             regles = { ...cms, prixCarte: () => fixe };
-            if (!t) alertesTarif.push('Garantie de la valeur déclarée non vérifiée : à ajouter à la main si elle a été prise.');
+            if (!t) alertesTarif.push('Garantie VD non vérifiée : à ajouter à la main si elle a été prise.');
         } else {
             // Custom : tous les éléments de la commande ; les montants lus sur le CMS sont préremplis
             const champs = [];
