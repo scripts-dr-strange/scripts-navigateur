@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Facture Pennylane
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.0
+// @version      1.2.0
 // @description  Depuis une commande du CMS : crée le client (SIREN vérifié) et le brouillon de facture dans Pennylane, avec une validation à chaque étape.
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -146,10 +146,12 @@
         let derniere = null;
         for (const tableau of document.querySelectorAll('table.table')) {
             if (tableau.closest('.modal')) continue;
+            const titres = [...tableau.querySelectorAll('thead th')].map(th => th.textContent.trim());
+            const iJeu = titres.findIndex(t => /^jeu/i.test(t)), iVd = titres.findIndex(t => /^(vd|valeur d)/i.test(t));
             for (const tr of tableau.querySelectorAll('tbody tr')) {
                 const v = [...tr.cells].map(td => td.innerText.trim().replace(/\s+/g, ' '));
                 if (v.length >= 10) {
-                    derniere = { genre: 'carte', nom: v[0].replace(/^\d+\s*/, '') || 'Certification', ttc: nombre(v[v.length - 1]), rejetee: tr.classList.contains('card-rejected') };
+                    derniere = { genre: 'carte', nom: v[0].replace(/^\d+\s*/, '') || 'Certification', ttc: nombre(v[v.length - 1]), rejetee: tr.classList.contains('card-rejected'), jeu: iJeu >= 0 ? v[iJeu] : '', vd: iVd >= 0 ? nombre(v[iVd]) : null };
                     c.lignes.push(derniere);
                 } else if (v.length === 2) {
                     c.pied[simple(v[0]).replace(/^code promo.*/, 'code promo')] = v[1];
@@ -175,6 +177,91 @@
         return c;
     }
 
+    // ======================= CMS : TARIFS DU CLIENT =======================
+    // Prix d'une certification = grille de la variante (catégorie du client, tranche de VD) + supplément du mode de traitement.
+    // Produit "Certification - Réévaluation" : variante 1 pour Yu-Gi-Oh! et Vanguard, 2 pour les autres jeux.
+    const VARIANTES = { yugioh: 1, autres: 2 };
+    const TAUX_GARANTIE = 0.02;
+    const decimal = v => parseFloat(String(v || '').replace(',', '.'));
+
+    async function pageCms(chemin, options) {
+        const r = await fetch('/fr/admin' + chemin, { credentials: 'same-origin', ...options });
+        if (!r.ok || /\/login/.test(r.url)) throw new Error('Page du CMS illisible : ' + chemin + ' (' + r.status + ').');
+        return r;
+    }
+    const documentCms = async chemin => new DOMParser().parseFromString(await (await pageCms(chemin)).text(), 'text/html');
+    const valeurChamp = e => !e ? '' : e.tagName === 'SELECT' ? (e.querySelector('option[selected]') || { value: '' }).value : (e.getAttribute('value') || '');
+
+    function lignesRepetees(doc, nom) {
+        const lignes = [];
+        for (const e of doc.querySelectorAll('[name*="[' + nom + ']["]')) {
+            const m = e.name.match(new RegExp('\\[' + nom + '\\]\\[(\\d+)\\]\\[(\\w+)\\]'));
+            if (m) (lignes[m[1]] = lignes[m[1]] || {})[m[2]] = valeurChamp(e);
+        }
+        return lignes.filter(Boolean);
+    }
+
+    async function idClient(email) {
+        const corps = new URLSearchParams({ draw: '1', start: '0', length: '10', 'search[value]': email, 'search[regex]': 'false' });
+        ['firstName', 'lastName', 'email', 'enabled', 'actions'].forEach((c, i) => {
+            corps.set('columns[' + i + '][data]', c);
+            corps.set('columns[' + i + '][searchable]', String(c !== 'actions'));
+            corps.set('columns[' + i + '][search][value]', '');
+        });
+        const reponse = await (await pageCms('/ecommerce/customers', { method: 'POST', body: corps, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).json();
+        const trouve = (reponse.data || []).find(x => String(x.email).toLowerCase() === email.toLowerCase());
+        if (!trouve) throw new Error('Fiche client introuvable pour ' + email + '.');
+        return trouve.DT_RowId;
+    }
+
+    async function supplementDuMode(nom, groupe) {
+        for (let id = 1; id <= 8; id++) {
+            let doc;
+            try { doc = await documentCms('/games/processings/' + id + '/edit'); } catch (e) { continue; }
+            const champ = doc.querySelector('[name$="[translations][fr][name]"]');
+            if (!champ || simple(champ.value) !== simple(nom)) continue;
+            const propre = lignesRepetees(doc, 'customerGroupPrices').find(x => groupe && x.customerGroup === groupe);
+            const prix = decimal(propre ? propre.price : valeurChamp(doc.querySelector('[name$="[price]"]:not([name*="customerGroupPrices"])')));
+            if (isNaN(prix)) break;
+            return prix;
+        }
+        throw new Error('Supplément du mode "' + nom + '" introuvable dans les types de traitement.');
+    }
+
+    // Ajoute à chaque carte : base et supp (HT), garantie (TTC, 2 % de la VD si elle a été prise), explique (le prix de la commande est retrouvé)
+    async function lireTarifs(commande) {
+        const cartes = commande.lignes.filter(l => l.genre === 'carte');
+        if (!commande.email) throw new Error('Email du client non lu sur la commande.');
+        const fiche = await documentCms('/ecommerce/customers/edit/' + await idClient(commande.email));
+        const choisie = fiche.querySelector('select[name="sylius_customer[group]"] option[selected]');
+        const groupe = choisie ? choisie.value : '';
+        const grilles = {};
+        const sansPrixPropre = new Set();
+        for (const [cle, id] of Object.entries(VARIANTES)) {
+            if (!cartes.some(l => (/yu-?gi|vanguard/i.test(l.jeu) ? 'yugioh' : 'autres') === cle)) continue;
+            const toutes = lignesRepetees(await documentCms('/ecommerce/products/variants/' + id + '/edit'), 'priceRanges')
+                .map(x => ({ groupe: x.customerGroup || '', min: decimal(x.min), max: decimal(x.max), prix: decimal(x.price) }))
+                .filter(x => !isNaN(x.prix)).sort((a, b) => a.min - b.min);
+            let grille = toutes.filter(x => x.groupe === groupe);
+            if (!grille.length) { grille = toutes.filter(x => !x.groupe); if (groupe) sansPrixPropre.add(cle === 'yugioh' ? 'Yu-Gi-Oh! / Vanguard' : 'autres jeux'); }
+            if (!grille.length) throw new Error('Aucun prix lisible dans la variante ' + id + '.');
+            grilles[cle] = grille;
+        }
+        const supp = await supplementDuMode(commande.traitement, groupe);
+        for (const l of cartes) {
+            const grille = grilles[/yu-?gi|vanguard/i.test(l.jeu) ? 'yugioh' : 'autres'];
+            // Réévaluation : première tranche quelle que soit la VD
+            const tranche = /r[ée]évaluation/i.test(l.nom) ? grille[0] : grille.find(x => (l.vd || 0) <= x.max) || grille[grille.length - 1];
+            l.base = tranche.prix;
+            l.supp = supp;
+            const reste = arrondi(l.ttc - arrondi((l.base + supp) * TVA));
+            const garantie = l.vd !== null && Math.abs(reste - l.vd * TAUX_GARANTIE) < 0.021;
+            l.garantie = garantie ? reste : 0;
+            l.explique = garantie || Math.abs(reste) < 0.021;
+        }
+        commande.tarifs = { categorie: choisie ? choisie.textContent.trim() : 'aucune (tarif public)', supp, sansPrixPropre: [...sansPrixPropre] };
+    }
+
     // Sous le bloc "Client", en bas à gauche de la commande, comme les boutons d'étiquettes.
     function installerBouton() {
         if (document.querySelector('.ccc-fp-bouton')) return;
@@ -192,6 +279,8 @@
             if (commande.facturesExistantes.length) {
                 await choisir({ titre: 'Cette commande a déjà une facture', corps: [alerte(commande.facturesExistantes.join(', ')), 'Créer quand même une autre facture ?'], boutons: [['ok', 'Créer quand même']] });
             }
+            try { await lireTarifs(commande); }
+            catch (e) { commande.erreurTarifs = e.message; }
             const demande = { id: aleatoire(8), creee: Date.now(), prise: false, commande };
             GM_setValue(CLE, demande);
             GM_openInTab('https://app.pennylane.com/#' + REPERE + demande.id, { active: true, setParent: true });
@@ -423,29 +512,31 @@
 
     // ======================= PENNYLANE : LIGNES ET FACTURE =======================
     // Regroupe les lignes identiques (même libellé, même prix unitaire TTC).
-    function grouper(commande, avecRejetees, produitCertif, produitMode) {
+    // ======================= PENNYLANE : LIGNES =======================
+    const montant = n => String(arrondi(n)).replace('.', ',');
+
+    // prixCarte et prixAutre rendent un prix unitaire HT ; une seule ligne par type de service et prix (mode de traitement compris)
+    function construireLignes(commande, avecRejetees, { prixCarte, prixAutre, assurance, port }) {
         const groupes = new Map();
-        const ajouter = (libelle, qte, ttc, produit) => {
-            const cle = libelle + '|' + ttc;
-            if (!groupes.has(cle)) groupes.set(cle, { libelle, qte: 0, ht: arrondi(ttc / TVA, 6), produit: produit || null });
+        const ajouter = (libelle, qte, ht) => {
+            const cle = libelle + '|' + ht;
+            if (!groupes.has(cle)) groupes.set(cle, { libelle, qte: 0, ht, produit: null });
             groupes.get(cle).qte += qte;
         };
         const mode = commande.traitement ? ' - ' + commande.traitement : '';
-        let cartes = 0;
+        let garantie = 0;
         for (const l of commande.lignes) {
             if (l.rejetee && !avecRejetees) continue;
             if (l.genre === 'carte') {
-                cartes++;
-                if (!produitCertif) ajouter((l.nom === 'Certification' ? 'Certification & Notation' : l.nom) + mode, 1, l.ttc);
-            } else ajouter(l.genre === 'option' ? 'Option : ' + l.nom : l.nom, l.qte || 1, l.ttc);
+                const ht = arrondi(prixCarte(l), 6);
+                ajouter((l.nom === 'Certification' ? 'Certification & Notation' : l.nom) + mode + ' - Pro - ' + montant(ht) + ' € HT', 1, ht);
+                garantie += l.garantie || 0;
+            } else ajouter(l.genre === 'option' ? 'Option : ' + l.nom : l.nom, l.qte || 1, arrondi(prixAutre(l), 6));
         }
         const lignes = [...groupes.values()];
-        if (produitCertif && cartes) {
-            const tarif = p => ({ libelle: p.label, qte: cartes, ht: +p.price_before_tax, produit: p });
-            lignes.unshift(...[produitCertif, produitMode].filter(Boolean).map(tarif));
-        }
-        if (commande.assuranceTtc) lignes.push({ libelle: 'Assurance livraison', qte: 1, ht: arrondi(commande.assuranceTtc / TVA, 6), produit: null });
-        if (commande.portTtc) lignes.push({ libelle: 'Frais de port', qte: 1, ht: arrondi(commande.portTtc / TVA, 6), produit: null });
+        if (garantie) lignes.push({ libelle: 'Garantie de la valeur déclarée', qte: 1, ht: arrondi(garantie / TVA, 6), produit: null });
+        if (assurance) lignes.push({ libelle: 'Assurance livraison', qte: 1, ht: assurance, produit: null });
+        if (port) lignes.push({ libelle: 'Frais de port', qte: 1, ht: port, produit: null });
         return lignes;
     }
 
@@ -457,6 +548,17 @@
         });
         const somme = k => arrondi(parLigne.reduce((s, x) => s + x[k], 0));
         return { parLigne, ht: somme('ht'), tva: somme('tva'), ttc: somme('ttc') };
+    }
+
+    // Modes "tarif fixe" et "custom" : prix HT saisis, une seule ligne par type de prestation et mode de traitement
+    async function saisirPrix(titre, texte, champs) {
+        const saisies = champs.map(c => ({ ...c, i: el('input', { type: 'number', min: '0', step: 'any', value: c.valeur === undefined ? '' : c.valeur }) }));
+        let erreur = null;
+        for (;;) {
+            await choisir({ titre, corps: [texte, erreur, ...saisies.map(c => el('label', {}, c.libelle + ' (HT) : ', c.i))], boutons: [['ok', 'Continuer']] });
+            if (saisies.every(c => c.i.value !== '' && +c.i.value >= 0)) return saisies.map(c => +c.i.value);
+            erreur = alerte('Tous les prix doivent être remplis (0 accepté).');
+        }
     }
 
     async function composerLignes(commande, client, societe) {
@@ -473,36 +575,58 @@
             }) === 'oui';
         }
 
-        const certifs = produits.filter(p => /^certification/i.test(p.label));
-        const modes = produits.filter(p => /^mode de traitement/i.test(p.label));
-        const memoire = GM_getValue('ccc-fp-tarif-' + client.id, null);
-        const sommeCms = totaux(grouper(commande, avecRejetees)).ttc;
+        const t = commande.tarifs;
+        const assuranceCms = arrondi(commande.assuranceTtc / TVA, 6), portCms = arrondi(commande.portTtc / TVA, 6);
+        const cms = { prixAutre: l => l.ttc / TVA, assurance: assuranceCms, port: portCms };
         const tarif = await choisir({
             titre: 'Quel tarif facturer ?',
-            corps: ['Prix de la commande sur le CMS : ' + euros(sommeCms) + ' TTC.',
-                commande.promoHt ? alerte('Un code promo de ' + euros(arrondi(commande.promoHt * TVA)) + ' TTC est appliqué sur le CMS (total payé : ' + euros(commande.totalPayeTtc) + ').') : ''],
-            boutons: [['cms', 'Prix du CMS'], ['catalogue', 'Tarif du catalogue Pennylane (pro)']]
+            corps: ['Mode de traitement de la commande : ' + (commande.traitement || 'inconnu') + '.',
+                t ? 'Catégorie du client : ' + t.categorie + '.' : alerte('Tarifs du client illisibles : ' + commande.erreurTarifs),
+                commande.promoHt ? 'Code promo sur le CMS : ' + euros(arrondi(commande.promoHt * TVA)) + ' TTC (total payé : ' + euros(commande.totalPayeTtc) + ').' : ''],
+            boutons: [
+                ...(t ? [['client', 'Tarif du client (CMS)'], ['clientSansMode', 'Tarif du client (CMS) - sans mode']] : []),
+                ['fixe', 'Tarif fixe saisi - sans mode'], ['custom', 'Custom']]
         });
 
-        let lignes;
-        if (tarif === 'catalogue') {
-            const liste = (elements, actuel, vide) => el('select', {},
-                vide ? el('option', { value: '' }, vide) : null,
-                elements.map(p => el('option', { value: p.id, selected: p.id === actuel }, p.label + ' (' + euros(arrondi(p.price_before_tax * TVA)) + ' TTC)')));
-            const selCertif = liste(certifs, memoire && memoire.certif);
-            const modeProche = modes.find(p => simple(p.label).includes(simple('traitement ' + commande.traitement)));
-            const selMode = liste(modes, (memoire && memoire.mode) || (modeProche && modeProche.id), 'Aucun supplément');
-            if (!certifs.length) throw new Error('Aucun produit "Certification" dans le catalogue Pennylane.');
-            await choisir({
-                titre: 'Produits du catalogue',
-                corps: ['Traitement de la commande : ' + (commande.traitement || 'inconnu'), el('label', {}, 'Certification : ', selCertif), el('label', {}, 'Mode de traitement : ', selMode)],
-                boutons: [['ok', 'Continuer']]
-            });
-            const certif = certifs.find(p => String(p.id) === selCertif.value);
-            const mode = modes.find(p => String(p.id) === selMode.value);
-            GM_setValue('ccc-fp-tarif-' + client.id, { certif: certif.id, mode: mode ? mode.id : null });
-            lignes = grouper(commande, avecRejetees, certif, mode);
-        } else lignes = grouper(commande, avecRejetees);
+        const facturees = commande.lignes.filter(l => !l.rejetee || avecRejetees);
+        const cartes = facturees.filter(l => l.genre === 'carte');
+        const alertesTarif = [];
+        let regles;
+        if (tarif === 'client' || tarif === 'clientSansMode') {
+            const sans = tarif === 'clientSansMode';
+            regles = { ...cms, prixCarte: l => l.base + (sans ? 0 : l.supp) };
+            const inexpliquees = cartes.filter(l => !l.explique).length;
+            if (inexpliquees) alertesTarif.push(inexpliquees + ' carte(s) : le prix de la commande ne correspond pas à la grille actuelle (catégorie ou tarifs modifiés ?). La grille actuelle est appliquée.');
+            if (t.sansPrixPropre.length) alertesTarif.push('Pas de prix propre à cette catégorie pour : ' + t.sansPrixPropre.join(', ') + '. Prix public appliqué.');
+        } else if (tarif === 'fixe') {
+            const cle = 'ccc-fp-fixe-' + client.id;
+            const [fixe] = await saisirPrix('Tarif fixe des certifications', 'Prix unitaire, sans supplément de mode.', [{ libelle: 'Certification', valeur: GM_getValue(cle, undefined) }]);
+            GM_setValue(cle, fixe);
+            regles = { ...cms, prixCarte: () => fixe };
+            if (!t) alertesTarif.push('Garantie de la valeur déclarée non vérifiée : à ajouter à la main si elle a été prise.');
+        } else {
+            // Custom : tous les éléments de la commande ; les montants lus sur le CMS sont préremplis
+            const champs = [];
+            const ajouterChamp = (cle, libelle, valeur) => { if (!champs.some(c => c.cle === cle)) champs.push({ cle, libelle, valeur }); };
+            for (const l of cartes) ajouterChamp('carte|' + l.nom, l.nom + ' (sans le mode)', t ? l.base : undefined);
+            if (cartes.length) ajouterChamp('mode', 'Supplément ' + (commande.traitement || 'mode de traitement') + ' par carte', t ? t.supp : undefined);
+            for (const l of facturees.filter(l => l.genre !== 'carte')) ajouterChamp('autre|' + l.nom, l.nom, arrondi(l.ttc / TVA, 6));
+            const garantie = arrondi(cartes.reduce((s, l) => s + (l.garantie || 0), 0) / TVA, 6);
+            if (garantie) ajouterChamp('garantie', 'Garantie de la valeur déclarée (total)', garantie);
+            ajouterChamp('assurance', 'Assurance livraison', assuranceCms);
+            ajouterChamp('port', 'Frais de port', portCms);
+            const saisis = await saisirPrix('Tarifs personnalisés', 'Prix unitaires. Mettre 0 pour ne pas facturer un élément.', champs);
+            const prix = cle => { const i = champs.findIndex(c => c.cle === cle); return i < 0 ? 0 : saisis[i]; };
+            regles = {
+                prixCarte: l => prix('carte|' + l.nom) + prix('mode'),
+                prixAutre: l => prix('autre|' + l.nom),
+                assurance: prix('assurance'), port: prix('port')
+            };
+            cartes.forEach(l => { l.garantie = 0; });
+            if (prix('garantie') && cartes.length) cartes[0].garantie = arrondi(prix('garantie') * TVA);
+        }
+        const lignes = construireLignes(commande, avecRejetees, regles).filter(l => l.ht > 0);
+        if (!lignes.length) throw new Error('Tous les prix sont à 0 : rien à facturer.');
 
         // Récapitulatif modifiable
         const zoneTotaux = el('p', {});
@@ -518,7 +642,7 @@
         rangs.forEach(r => [r.qte, r.ht].forEach(i => i.addEventListener('input', recalculer)));
         recalculer();
 
-        const alertes = [];
+        const alertes = alertesTarif.slice();
         if (Math.abs(commande.sommeTtc - commande.attenduTtc) > 0.02) alertes.push('La somme des lignes lues (' + euros(commande.sommeTtc) + ') ne correspond pas au total du CMS (' + euros(commande.attenduTtc) + '). Vérifier avant de créer.');
         if (commande.facturation.pays !== 'France') alertes.push('Client hors de France (' + commande.facturation.pays + ') : vérifier la TVA, le script met 20 %.');
         const jour = new Date().toLocaleDateString('fr-FR');
