@@ -205,9 +205,14 @@
         const corps = new URLSearchParams({ draw: '1', start: '0', length: '10', 'search[value]': email, 'search[regex]': 'false' });
         ['firstName', 'lastName', 'email', 'enabled', 'actions'].forEach((c, i) => {
             corps.set('columns[' + i + '][data]', c);
+            corps.set('columns[' + i + '][name]', '');
             corps.set('columns[' + i + '][searchable]', String(c !== 'actions'));
+            corps.set('columns[' + i + '][orderable]', String(c !== 'actions'));
             corps.set('columns[' + i + '][search][value]', '');
+            corps.set('columns[' + i + '][search][regex]', 'false');
         });
+        corps.set('order[0][column]', '0');
+        corps.set('order[0][dir]', 'asc');
         const reponse = await (await pageCms('/ecommerce/customers', { method: 'POST', body: corps, headers: { 'X-Requested-With': 'XMLHttpRequest' } })).json();
         const trouve = (reponse.data || []).find(x => String(x.email).toLowerCase() === email.toLowerCase());
         if (!trouve) throw new Error('Fiche client introuvable pour ' + email + '.');
