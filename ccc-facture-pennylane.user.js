@@ -202,7 +202,7 @@
     }
 
     async function idClient(email) {
-        const corps = new URLSearchParams({ draw: '1', start: '0', length: '10', 'search[value]': email, 'search[regex]': 'false' });
+        const corps = new URLSearchParams({ _dt: 'CustomerDatatable', draw: '1', start: '0', length: '10', 'search[value]': email, 'search[regex]': 'false' });
         ['firstName', 'lastName', 'email', 'enabled', 'actions'].forEach((c, i) => {
             corps.set('columns[' + i + '][data]', c);
             corps.set('columns[' + i + '][name]', '');
