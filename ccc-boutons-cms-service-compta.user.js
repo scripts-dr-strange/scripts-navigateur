@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Boutons CMS - Service & Compta
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.1
+// @version      1.2.0
 // @description  Boutons de la commande du CMS : facture manuelle Pennylane (client vérifié par SIREN, brouillon) et désactivation / restauration des certifications d'une commande indemnisée (colis perdu).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -791,7 +791,7 @@
     // Désactiver : chaque certification non refusée passe en refus, notes 1-1-1-1, sans médaille ; ses vraies notes sont gardées dans son
     // commentaire temporaire ("9-10-9.5-8.5 ~ finale 9.5 ~ ..."). Ses scans sont sauvegardés puis remplacés par les images "Certification volée".
     // Restaurer : relit ce commentaire temporaire et remet tout comme avant.
-    const MODE_ESSAI = true;                                  // true : tout est lu et préparé, rien n'est écrit dans le CMS (sauvegarde des scans faite)
+    const MODE_ESSAI = false;                                 // true : tout est lu et préparé, rien n'est écrit dans le CMS (sauvegarde des scans faite)
     const MARQUE_COMMANDE = 'Commande indemnisée - Certifications désactivées';
     const DOSSIER_SAUVEGARDE = 'Dossier Dramas/-Colissimo perdu'; // sous le dossier de téléchargement de Chrome du Mac
     const SCANS_VOLES = { recto: '183449', verso: '183450' }; // identifiants CMS des images "1- Certification volée" (recto) et "1bis- Certification volée EN" (verso), lus sur la carte 1 de la commande 289392
