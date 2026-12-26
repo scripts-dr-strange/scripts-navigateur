@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Boutons CMS - Service & Compta
 // @namespace    https://www.cccgrading.com/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Boutons de la commande du CMS : facture manuelle Pennylane (client vérifié par SIREN, brouillon) et désactivation / restauration des certifications d'une commande indemnisée (colis perdu).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -800,6 +800,7 @@
     const SEP = ' ~ ';
     const PN = 'card_order_item_evaluate[notation]';
     const PC = 'card_order_item';
+    const PG = 'card_order_item_evaluate[gradeReport]';
     const ENTETE_AJAX = { 'X-Requested-With': 'XMLHttpRequest' };
 
     const nomFichier = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -850,11 +851,12 @@
     const memeNotation = (a, b) => ['centre', 'coins', 'cotes', 'surface', 'finale'].every(k => a[k] === b[k]) && a.refus === b.refus && a.gold === b.gold && a.black === b.black && a.temp === b.temp;
 
     // "9-10-9.5-8.5 ~ finale 9.5 ~ Gold ~ scans 178011/178010 ~ ancien : texte"
-    function memoriser(n, scans) {
+    function memoriser(n, scans, photos) {
         const p = [[n.centre, n.coins, n.cotes, n.surface].map(noteTexte).join('-'), 'finale ' + noteTexte(n.finale)];
         if (n.gold) p.push('Gold');
         if (n.black) p.push('Black');
         p.push('scans ' + (scans.recto || 'aucun') + '/' + (scans.verso || 'aucun'));
+        p.push('photos ' + (photos.recto || 'aucun') + '/' + (photos.verso || 'aucun'));
         if (n.temp) p.push('ancien : ' + n.temp.split(SEP).join(' - '));
         return p.join(SEP);
     }
@@ -866,11 +868,14 @@
         if (!m || !f || !s) return null;
         const [r, v] = s.replace(/^scans /, '').split('/');
         const ancien = p.find(x => /^ancien : /.test(x));
+        const ph = p.find(x => /^photos /.test(x));
+        const [pr, pv] = ph ? ph.replace(/^photos /, '').split('/') : [null, null];
         return {
             centre: +m[1], coins: +m[2], cotes: +m[3], surface: +m[4], finale: +f[1], refus: false,
             gold: p.includes('Gold'), black: p.includes('Black'),
             temp: ancien ? ancien.replace(/^ancien : /, '') : '',
             scans: { recto: r === 'aucun' ? '' : r, verso: v === 'aucun' ? '' : v },
+            photos: ph ? { recto: pr === 'aucun' ? '' : pr, verso: pv === 'aucun' ? '' : pv } : null,
         };
     }
 
@@ -885,9 +890,16 @@
     const formFiche = async id => (await documentCms('/cards/' + id + '/edit', { headers: ENTETE_AJAX })).querySelector('form[action$="/edit"]');
     const scansDe = f => ({ recto: (champ(f, PC + '[cardFront]') || { value: '' }).value, verso: (champ(f, PC + '[cardBack]') || { value: '' }).value });
 
+    // Photos du GradeReport (rapport de notation) : même formulaire que la notation.
+    const photosDe = f => ({ recto: (champ(f, PG + '[front][image]') || { value: '' }).value, verso: (champ(f, PG + '[back][image]') || { value: '' }).value });
+    function fixerPhotos(f, p) {
+        const r = champ(f, PG + '[front][image]'), v = champ(f, PG + '[back][image]');
+        if (!r || !v) throw new Error('champs photos du GradeReport introuvables');
+        r.value = p.recto || ''; v.value = p.verso || '';
+    }
     // Lien vers l'ORIGINAL du scan (/files/<nom>_<uuid>.jpg), jamais la miniature (/files/thumbnail/..., 177 px de large).
     function imageDe(f, nom) {
-        const w = champ(f, PC + '[' + nom + ']');
+        const w = champ(f, nom.includes('[') ? nom : PC + '[' + nom + ']');
         const zone = w && w.closest('.edm-form-type-widget');
         const liens = zone ? [...zone.querySelectorAll('a')].map(a => a.getAttribute('href') || '').filter(h => h.startsWith('/files/') && !h.startsWith('/files/thumbnail/')) : [];
         return liens[0] || '';
@@ -963,7 +975,7 @@
             await enParallele(cartes, 4, async c => {
                 try {
                     const fn = await formNotation(c.id), ff = await formFiche(c.id);
-                    etat.set(c.id, { fn, ff, notes: lireNotation(fn), scans: scansDe(ff) });
+                    etat.set(c.id, { fn, ff, notes: lireNotation(fn), scans: scansDe(ff), photos: photosDe(fn) });
                 } catch (e) { etat.set(c.id, { erreur: e.message }); }
             });
             progres();
@@ -977,7 +989,7 @@
                 else aFaire.push(c);
             }
             if (!aFaire.length) { signal('annule'); await demander({ titre: 'Rien à désactiver', corps: [...ignorees, 'Aucune certification active sur cette commande.'], boutons: [['stop', 'Fermer']] }); return; }
-            const avecScans = aFaire.filter(c => etat.get(c.id).scans.recto || etat.get(c.id).scans.verso);
+            const avecScans = aFaire.filter(c => { const e = etat.get(c.id); return e.scans.recto || e.scans.verso || e.photos.recto || e.photos.verso; });
             if (!MODE_ESSAI && (!SCANS_VOLES.recto || !SCANS_VOLES.verso))
                 throw new Error('Les identifiants des images "Certification volée" ne sont pas renseignés dans le script (SCANS_VOLES). Rien n\'a été modifié.');
 
@@ -986,7 +998,7 @@
                 corps: [
                     MODE_ESSAI ? alerte('Mode essai : rien ne sera écrit dans le CMS. Seule la sauvegarde des scans est réellement faite.') : alerte('Cette action modifie les cartes du CMS (notes, refus, scans). Elle est réversible avec "Restaurer les certifications".'),
                     'Cartes concernées : ' + aFaire.map(c => c.numero).join(', '),
-                    '• passage en refus, notes 1 - 1 - 1 - 1, sans Gold ni Black\n• vraies notes gardées dans le commentaire temporaire de chaque carte\n• ' + avecScans.length + ' carte(s) avec scan : sauvegarde dans "' + DOSSIER_SAUVEGARDE + '/' + numero + ' - ..." (dossier de téléchargement de Chrome), puis remplacement par les images "Certification volée"\n• commentaire CCC : "' + MARQUE_COMMANDE + '"',
+                    '• passage en refus, notes 1 - 1 - 1 - 1, sans Gold ni Black\n• vraies notes gardées dans le commentaire temporaire de chaque carte\n• ' + avecScans.length + ' carte(s) avec scan ou photo GradeReport : sauvegarde (scans + photos du GradeReport) dans "' + DOSSIER_SAUVEGARDE + '/' + numero + ' - ..." (dossier de téléchargement de Chrome), puis scans remplacés par les images "Certification volée" et photos du GradeReport supprimées\n• commentaire CCC : "' + MARQUE_COMMANDE + '"',
                     ...(ignorees.length ? ['Ignorées :\n' + ignorees.join('\n')] : []),
                 ],
                 boutons: [['ok', MODE_ESSAI ? 'Lancer l\'essai' : 'Désactiver ' + aFaire.length + ' certification(s)']],
@@ -1008,11 +1020,19 @@
                         sauves.push('Carte ' + c.numero + ' ' + face + ' (original ' + await sauvegarder(src, dossier, nomFichier('Carte ' + c.numero + ' - ' + c.nom + ' - ' + face)) + ')');
                     } catch (err) { erreurs.push('Carte ' + c.numero + ' ' + face + ' : sauvegarde impossible (' + err.message + ')'); }
                 }
+                for (const [face, cle] of [['recto', 'front'], ['verso', 'back']]) {
+                    if (!e.photos[face]) continue;
+                    const src = imageDe(e.fn, PG + '[' + cle + '][image]');
+                    try {
+                        if (!src) throw new Error('lien de la photo introuvable');
+                        sauves.push('Carte ' + c.numero + ' photo GradeReport ' + face + ' (original ' + await sauvegarder(src, dossier, nomFichier('Carte ' + c.numero + ' - ' + c.nom + ' - GradeReport ' + face)) + ')');
+                    } catch (err) { erreurs.push('Carte ' + c.numero + ' photo GradeReport ' + face + ' : sauvegarde impossible (' + err.message + ')'); }
+                }
             }
             progres();
             signal('scans_sauvegardes');
             if (erreurs.length) {
-                await choisir({ titre: 'Sauvegarde des scans incomplète', corps: [alerte(erreurs.join('\n')), 'Les scans non sauvegardés seraient perdus du CMS visible (leurs identifiants restent gardés sur la carte, mais pas le fichier). Continuer quand même ?'], boutons: [['ok', 'Continuer sans sauvegarde']] });
+                await choisir({ titre: 'Sauvegarde des scans incomplète', corps: [alerte(erreurs.join('\n')), 'Les fichiers non sauvegardés (scans ou photos GradeReport) seraient perdus du CMS visible (leurs identifiants restent gardés sur la carte, mais pas le fichier). Continuer quand même ?'], boutons: [['ok', 'Continuer sans sauvegarde']] });
             }
 
             const faites = [];
@@ -1022,13 +1042,16 @@
                 progres('Désactivation ' + (++n) + '/' + aFaire.length + ' (carte ' + c.numero + ')...');
                 try {
                     const avant = e.notes;
-                    const apres = { centre: NOTE_PERDUE, coins: NOTE_PERDUE, cotes: NOTE_PERDUE, surface: NOTE_PERDUE, finale: NOTE_PERDUE, refus: true, gold: false, black: false, temp: memoriser(avant, e.scans) };
+                    const apres = { centre: NOTE_PERDUE, coins: NOTE_PERDUE, cotes: NOTE_PERDUE, surface: NOTE_PERDUE, finale: NOTE_PERDUE, refus: true, gold: false, black: false, temp: memoriser(avant, e.scans, e.photos) };
                     if (apres.temp.length > 250) throw new Error('commentaire temporaire trop long (' + apres.temp.length + ')');
                     ecrireNotation(e.fn, apres);
+                    fixerPhotos(e.fn, { recto: '', verso: '' });
                     if (!MODE_ESSAI) {
                         await envoyer(e.fn);
-                        const verif = lireNotation(await formNotation(c.id));
-                        if (!memeNotation(verif, apres)) throw new Error('notation non enregistrée comme prévu');
+                        const fv = await formNotation(c.id);
+                        if (!memeNotation(lireNotation(fv), apres)) throw new Error('notation non enregistrée comme prévu');
+                        const ph = photosDe(fv);
+                        if (ph.recto || ph.verso) throw new Error('photos du GradeReport non supprimées');
                     }
                     const champs = {};
                     champs[PC + '[cardFront]'] = SCANS_VOLES.recto; champs[PC + '[cardBack]'] = SCANS_VOLES.verso;
@@ -1096,9 +1119,12 @@
                 progres('Restauration ' + (++n) + '/' + aRestaurer.length + ' (carte ' + c.numero + ')...');
                 try {
                     ecrireNotation(e.fn, ancien);
+                    if (ancien.photos) fixerPhotos(e.fn, ancien.photos);
                     if (!MODE_ESSAI) {
                         await envoyer(e.fn);
-                        if (!memeNotation(lireNotation(await formNotation(c.id)), ancien)) throw new Error('notation non enregistrée comme prévu');
+                        const fv = await formNotation(c.id);
+                        if (!memeNotation(lireNotation(fv), ancien)) throw new Error('notation non enregistrée comme prévu');
+                        if (ancien.photos) { const ph = photosDe(fv); if (ph.recto !== ancien.photos.recto || ph.verso !== ancien.photos.verso) throw new Error('photos du GradeReport non remises'); }
                         const ff = await formFiche(c.id);
                         const champs = {};
                         champs[PC + '[cardFront]'] = ancien.scans.recto; champs[PC + '[cardBack]'] = ancien.scans.verso;
