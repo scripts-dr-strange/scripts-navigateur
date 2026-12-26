@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Boutons CMS - Service & Compta
+// @name         CCC - Boutons CMS - Service & Compta
 // @namespace    https://www.cccgrading.com/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Boutons de la commande du CMS : facture manuelle Pennylane (client vérifié par SIREN, brouillon) et désactivation / restauration des certifications d'une commande indemnisée (colis perdu).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -794,7 +794,7 @@
     const MODE_ESSAI = true;                                  // true : tout est lu et préparé, rien n'est écrit dans le CMS (sauvegarde des scans faite)
     const MARQUE_COMMANDE = 'Commande indemnisée - Certifications désactivées';
     const DOSSIER_SAUVEGARDE = 'Dossier Dramas/-Colissimo perdu'; // sous le dossier de téléchargement de Chrome du Mac
-    const SCANS_VOLES = { recto: '', verso: '' };             // identifiants CMS des images "1- Certification volée" (recto) et "1bis- Certification volée EN" (verso)
+    const SCANS_VOLES = { recto: '183449', verso: '183450' }; // identifiants CMS des images "1- Certification volée" (recto) et "1bis- Certification volée EN" (verso), lus sur la carte 1 de la commande 289392
     const NOTE_PERDUE = 1;
     const SEP = ' ~ ';
     const PN = 'card_order_item_evaluate[notation]';
@@ -884,25 +884,35 @@
     const formFiche = async id => (await documentCms('/cards/' + id + '/edit', { headers: ENTETE_AJAX })).querySelector('form[action$="/edit"]');
     const scansDe = f => ({ recto: (champ(f, PC + '[cardFront]') || { value: '' }).value, verso: (champ(f, PC + '[cardBack]') || { value: '' }).value });
 
+    // Lien vers l'ORIGINAL du scan (/files/<nom>_<uuid>.jpg), jamais la miniature (/files/thumbnail/..., 177 px de large).
     function imageDe(f, nom) {
         const w = champ(f, PC + '[' + nom + ']');
-        const img = w && w.closest('.edm-form-type-widget') && w.closest('.edm-form-type-widget').querySelector('img');
-        return img ? img.getAttribute('src') : '';
+        const zone = w && w.closest('.edm-form-type-widget');
+        const liens = zone ? [...zone.querySelectorAll('a')].map(a => a.getAttribute('href') || '').filter(h => h.startsWith('/files/') && !h.startsWith('/files/thumbnail/')) : [];
+        return liens[0] || '';
     }
-    // Sauvegarde d'un scan dans le dossier de téléchargement de Chrome (sous-dossiers), l'original si le CMS le sert, sinon la miniature.
-    async function sauvegarder(src, dossier, nom) {
-        const original = src.replace('/files/thumbnail/', '/files/source/');
-        let url = original, r = await fetch(original, { credentials: 'same-origin' });
-        if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) { url = src; r = await fetch(src, { credentials: 'same-origin' }); }
+    // Sauvegarde d'un scan dans le dossier de téléchargement de Chrome (sous-dossiers). Contrôle qu'il s'agit bien de l'original.
+    async function sauvegarder(lien, dossier, nom) {
+        if (!lien || lien.includes('/thumbnail/')) throw new Error('lien de l\'original introuvable');
+        const r = await fetch(lien, { credentials: 'same-origin' });
         if (!r.ok) throw new Error('scan illisible (' + r.status + ')');
-        const type = r.headers.get('content-type') || '';
-        const ext = /png/.test(type) ? 'png' : /webp/.test(type) ? 'webp' : 'jpg';
+        const blob = await r.blob();
+        if (!/^image\//.test(blob.type)) throw new Error('le fichier n\'est pas une image');
+        const dim = await createImageBitmap(blob);
+        if (Math.max(dim.width, dim.height) < 600) throw new Error('image trop petite (' + dim.width + 'x' + dim.height + ') : probablement une miniature');
+        const ext = /png/.test(blob.type) ? 'png' : /webp/.test(blob.type) ? 'webp' : 'jpg';
         await new Promise((ok, ko) => GM_download({
-            url: new URL(url, location.origin).href, name: dossier + '/' + nom + '.' + ext, saveAs: false,
+            url: new URL(lien, location.origin).href, name: dossier + '/' + nom + '.' + ext, saveAs: false,
             onload: ok, onerror: e => ko(new Error('téléchargement refusé (' + ((e && e.error) || 'inconnu') + ')')), ontimeout: () => ko(new Error('téléchargement trop long')),
         }));
-        return url === src ? 'miniature' : 'original';
+        return dim.width + 'x' + dim.height;
     }
+
+    // Repères lisibles par le script de décompte (AppleScript) : état, dossier de sauvegarde.
+    const signal = (etat, extra) => {
+        document.documentElement.dataset.cccBsEtat = etat;
+        if (extra !== undefined) document.documentElement.dataset.cccBsDossier = extra;
+    };
 
     let bandeauEtat = null;
     function progres(texte) {
@@ -941,6 +951,7 @@
     }
 
     async function desactiver() {
+        signal('lancement', '');
         try {
             const numero = (location.pathname.match(/orders\/(\d+)\/show/) || [])[1];
             const cartes = lireCartes();
@@ -962,7 +973,7 @@
                 else if (retrouver(e.notes.temp)) ignorees.push('Carte ' + c.numero + ' : déjà désactivée');
                 else aFaire.push(c);
             }
-            if (!aFaire.length) { await demander({ titre: 'Rien à désactiver', corps: [...ignorees, 'Aucune certification active sur cette commande.'], boutons: [['stop', 'Fermer']] }); return; }
+            if (!aFaire.length) { signal('annule'); await demander({ titre: 'Rien à désactiver', corps: [...ignorees, 'Aucune certification active sur cette commande.'], boutons: [['stop', 'Fermer']] }); return; }
             const avecScans = aFaire.filter(c => etat.get(c.id).scans.recto || etat.get(c.id).scans.verso);
             if (!MODE_ESSAI && (!SCANS_VOLES.recto || !SCANS_VOLES.verso))
                 throw new Error('Les identifiants des images "Certification volée" ne sont pas renseignés dans le script (SCANS_VOLES). Rien n\'a été modifié.');
@@ -982,6 +993,7 @@
             const dossier = DOSSIER_SAUVEGARDE + '/' + numero + ' - ' + client;
             const erreurs = [], sauves = [];
             let n = 0;
+            signal('sauvegarde', dossier);
             for (const c of avecScans) {
                 const e = etat.get(c.id);
                 progres('Sauvegarde des scans ' + (++n) + '/' + avecScans.length + '...');
@@ -989,12 +1001,13 @@
                     if (!e.scans[face]) continue;
                     const src = imageDe(e.ff, cle);
                     try {
-                        if (!src) throw new Error('aperçu introuvable');
-                        sauves.push('Carte ' + c.numero + ' ' + face + ' (' + await sauvegarder(src, dossier, nomFichier('Carte ' + c.numero + ' - ' + c.nom + ' - ' + face)) + ')');
+                        if (!src) throw new Error('lien de l\'original introuvable');
+                        sauves.push('Carte ' + c.numero + ' ' + face + ' (original ' + await sauvegarder(src, dossier, nomFichier('Carte ' + c.numero + ' - ' + c.nom + ' - ' + face)) + ')');
                     } catch (err) { erreurs.push('Carte ' + c.numero + ' ' + face + ' : sauvegarde impossible (' + err.message + ')'); }
                 }
             }
             progres();
+            signal('scans_sauvegardes');
             if (erreurs.length) {
                 await choisir({ titre: 'Sauvegarde des scans incomplète', corps: [alerte(erreurs.join('\n')), 'Les scans non sauvegardés seraient perdus du CMS visible (leurs identifiants restent gardés sur la carte, mais pas le fichier). Continuer quand même ?'], boutons: [['ok', 'Continuer sans sauvegarde']] });
             }
@@ -1032,10 +1045,12 @@
                     commentaire = MODE_ESSAI ? 'Commentaire CCC prévu : ' + MARQUE_COMMANDE : (r ? 'Commentaire CCC ajouté.' : 'Commentaire CCC déjà présent.');
                 } catch (err) { erreurs.push('Commentaire CCC : ' + err.message); }
             }
+            signal(erreurs.length ? 'erreur' : 'termine');
             await resume((MODE_ESSAI ? 'Essai terminé : ' : 'Terminé : ') + faites.length + ' certification(s) ' + (MODE_ESSAI ? 'préparée(s)' : 'désactivée(s)'),
                 [faites.length ? 'Cartes : ' + faites.join(', ') : 'Aucune carte traitée.', sauves.length ? 'Scans sauvegardés : ' + sauves.length + '\n' + sauves.join('\n') : '', commentaire].filter(Boolean), erreurs);
         } catch (e) {
             progres();
+            signal(e instanceof Arret ? 'annule' : 'erreur');
             if (!(e instanceof Arret)) await demander({ titre: 'Désactivation interrompue', corps: [alerte(e.message), 'Vérifier l\'état des cartes avant de relancer.'], boutons: [['stop', 'Fermer']] });
         }
     }
@@ -1110,7 +1125,7 @@
         const desact = commandeDesactivee();
         let b = document.querySelector('.ccc-bs-bouton');
         if (!b) {
-            b = el('button', { type: 'button', class: 'btn btn-default btn-icon ccc-fp-bouton ccc-bs-bouton' });
+            b = el('button', { type: 'button', id: 'ccc-bs-bouton', class: 'btn btn-default btn-icon ccc-fp-bouton ccc-bs-bouton' });
             b.addEventListener('click', () => (b.dataset.etat === 'desact' ? restaurer() : desactiver()));
             premier.after(b);
         }
