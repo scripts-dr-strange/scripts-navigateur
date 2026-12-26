@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Boutons CMS - Service & Compta
 // @namespace    https://www.cccgrading.com/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Boutons de la commande du CMS : facture manuelle Pennylane (client vérifié par SIREN, brouillon) et désactivation / restauration des certifications d'une commande indemnisée (colis perdu).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -879,8 +879,12 @@
         };
     }
 
-    async function envoyer(form, ajout) {
+    // Vrai si le formulaire de notation porte déjà des données de GradeReport (photos, usure, centrage...).
+    const aDonneesGR = form => [...new FormData(form).entries()].some(([k, v]) => k.startsWith(PG) && v !== '' && v != null);
+    // omettreGR : on n'envoie aucun champ gradeReport (carte sans GradeReport) pour ne pas en créer un, même simplifié.
+    async function envoyer(form, ajout, omettreGR) {
         const corps = new FormData(form);
+        if (omettreGR) for (const k of [...corps.keys()]) if (k.startsWith(PG)) corps.delete(k);
         for (const [k, v] of Object.entries(ajout || {})) corps.set(k, v);
         const r = await fetch(form.getAttribute('action'), { method: 'POST', body: corps, credentials: 'same-origin', headers: ENTETE_AJAX });
         if (!r.ok || /\/login/.test(r.url)) throw new Error('enregistrement refusé par le CMS (' + r.status + ')');
@@ -975,7 +979,7 @@
             await enParallele(cartes, 4, async c => {
                 try {
                     const fn = await formNotation(c.id), ff = await formFiche(c.id);
-                    etat.set(c.id, { fn, ff, notes: lireNotation(fn), scans: scansDe(ff), photos: photosDe(fn) });
+                    etat.set(c.id, { fn, ff, notes: lireNotation(fn), scans: scansDe(ff), photos: photosDe(fn), sansGR: !aDonneesGR(fn) });
                 } catch (e) { etat.set(c.id, { erreur: e.message }); }
             });
             progres();
@@ -1047,7 +1051,7 @@
                     ecrireNotation(e.fn, apres);
                     fixerPhotos(e.fn, { recto: '', verso: '' });
                     if (!MODE_ESSAI) {
-                        await envoyer(e.fn);
+                        await envoyer(e.fn, null, e.sansGR);
                         const fv = await formNotation(c.id);
                         if (!memeNotation(lireNotation(fv), apres)) throw new Error('notation non enregistrée comme prévu');
                         const ph = photosDe(fv);
@@ -1090,7 +1094,7 @@
             await enParallele(cartes, 4, async c => {
                 try {
                     const fn = await formNotation(c.id);
-                    etat.set(c.id, { fn, notes: lireNotation(fn) });
+                    etat.set(c.id, { fn, notes: lireNotation(fn), sansGR: !aDonneesGR(fn) });
                 } catch (e) { etat.set(c.id, { erreur: e.message }); }
             });
             progres();
@@ -1121,7 +1125,7 @@
                     ecrireNotation(e.fn, ancien);
                     if (ancien.photos) fixerPhotos(e.fn, ancien.photos);
                     if (!MODE_ESSAI) {
-                        await envoyer(e.fn);
+                        await envoyer(e.fn, null, e.sansGR && !(ancien.photos && (ancien.photos.recto || ancien.photos.verso)));
                         const fv = await formNotation(c.id);
                         if (!memeNotation(lireNotation(fv), ancien)) throw new Error('notation non enregistrée comme prévu');
                         if (ancien.photos) { const ph = photosDe(fv); if (ph.recto !== ancien.photos.recto || ph.verso !== ancien.photos.verso) throw new Error('photos du GradeReport non remises'); }
