@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CCC - Boutons CMS - Service & Compta
 // @namespace    https://www.cccgrading.com/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Boutons de la commande du CMS : facture manuelle Pennylane (client vérifié par SIREN, brouillon) et désactivation / restauration des certifications d'une commande indemnisée (colis perdu).
 // @match        https://www.cccgrading.com/*/admin/ecommerce/orders/*/show*
 // @match        https://app.pennylane.com/*
@@ -795,6 +795,7 @@
     const MARQUE_COMMANDE = 'Commande indemnisée - Certifications désactivées';
     const DOSSIER_SAUVEGARDE = 'Dossier Dramas/-Colissimo perdu'; // sous le dossier de téléchargement de Chrome du Mac
     const SCANS_VOLES = { recto: '183449', verso: '183450' }; // identifiants CMS des images "1- Certification volée" (recto) et "1bis- Certification volée EN" (verso), lus sur la carte 1 de la commande 289392
+    const DELAI_TELECHARGEMENT_S = 30;                        // attente maximale d'un téléchargement de scan
     const NOTE_PERDUE = 1;
     const SEP = ' ~ ';
     const PN = 'card_order_item_evaluate[notation]';
@@ -901,10 +902,12 @@
         const dim = await createImageBitmap(blob);
         if (Math.max(dim.width, dim.height) < 600) throw new Error('image trop petite (' + dim.width + 'x' + dim.height + ') : probablement une miniature');
         const ext = /png/.test(blob.type) ? 'png' : /webp/.test(blob.type) ? 'webp' : 'jpg';
-        await new Promise((ok, ko) => GM_download({
+        const telechargement = new Promise((ok, ko) => GM_download({
             url: new URL(lien, location.origin).href, name: dossier + '/' + nom + '.' + ext, saveAs: false,
             onload: ok, onerror: e => ko(new Error('téléchargement refusé (' + ((e && e.error) || 'inconnu') + ')')), ontimeout: () => ko(new Error('téléchargement trop long')),
         }));
+        const attente = new Promise((_, ko) => setTimeout(() => ko(new Error('Tampermonkey ne répond pas au téléchargement : accepter sa demande d\'accès aux téléchargements (icône Tampermonkey ou message de Chrome) et régler « Mode de téléchargement » sur « Browser API »')), DELAI_TELECHARGEMENT_S * 1000));
+        await Promise.race([telechargement, attente]);
         return dim.width + 'x' + dim.height;
     }
 
